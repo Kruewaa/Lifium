@@ -31,7 +31,7 @@ namespace Lifium
         // Remains true while a canceled run is still releasing its inputs.
         internal bool IsRunning { get { lock (gate) return current != null; } }
 
-        internal void Start(PresetKind kind)
+        internal void Start(PresetKind kind, Func<bool> contextValid = null)
         {
             if (kind != PresetKind.TaijutsuRun && kind != PresetKind.M1Combo)
                 throw new ArgumentOutOfRangeException("kind");
@@ -41,7 +41,7 @@ namespace Lifium
                 if (current != null) throw new InvalidOperationException("Wait for the current preset to stop first.");
                 var cancellation = new CancellationTokenSource();
                 current = cancellation;
-                var worker = new Thread(delegate() { Run(kind, cancellation); });
+                var worker = new Thread(delegate() { Run(kind, cancellation, contextValid); });
                 // A normal form close cancels this thread; keeping it foreground
                 // lets its final input-release attempt finish before process exit.
                 worker.IsBackground = false;
@@ -66,7 +66,7 @@ namespace Lifium
             }
         }
 
-        private void Run(PresetKind kind, CancellationTokenSource cancellation)
+        private void Run(PresetKind kind, CancellationTokenSource cancellation, Func<bool> contextValid)
         {
             var engine = new InputEngine();
             var token = cancellation.Token;
@@ -74,8 +74,8 @@ namespace Lifium
             Exception error = null;
             try
             {
-                if (kind == PresetKind.TaijutsuRun) RunTaijutsu(engine, token);
-                else RunM1(token, ref mouseTouched);
+                if (kind == PresetKind.TaijutsuRun) RunTaijutsu(engine, token, contextValid);
+                else RunM1(token, ref mouseTouched, contextValid);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { error = ex; }
@@ -110,24 +110,35 @@ namespace Lifium
             }
         }
 
-        private void RunTaijutsu(InputEngine engine, CancellationToken token)
+        private void RunTaijutsu(InputEngine engine, CancellationToken token, Func<bool> contextValid)
         {
             // Physical scan codes, independent of the current keyboard layout.
             var w = new Binding(new KeySpec(0x57, 0x11, false));
             var shift = new Binding(new KeySpec(0xa0, 0x2a, false));
-            while (!token.IsCancellationRequested)
+            while (!token.IsCancellationRequested && !M1StopKeyHeld() && (contextValid == null || contextValid()))
             {
                 ReportPhase("Taijutsu Run: holding W + Left Shift (20 s)");
                 token.ThrowIfCancellationRequested();
                 engine.Down(w, shift);
-                if (token.WaitHandle.WaitOne(20000)) break;
+                if (!WaitPreset(20000, token, contextValid)) break;
                 engine.Up();
                 ReportPhase("Taijutsu Run: resting (10 s)");
-                if (token.WaitHandle.WaitOne(10000)) break;
+                if (!WaitPreset(10000, token, contextValid)) break;
             }
         }
 
-        private void RunM1(CancellationToken token, ref bool mouseTouched)
+        private static bool WaitPreset(int milliseconds, CancellationToken token, Func<bool> contextValid)
+        {
+            var elapsed=Stopwatch.StartNew();
+            while(elapsed.ElapsedMilliseconds < milliseconds) {
+                if (token.IsCancellationRequested || M1StopKeyHeld() || contextValid != null && !contextValid()) return false;
+                int remaining=(int)(milliseconds-elapsed.ElapsedMilliseconds);
+                if (remaining>0 && token.WaitHandle.WaitOne(Math.Min(10, remaining))) return false;
+            }
+            return !token.IsCancellationRequested && !M1StopKeyHeld() && (contextValid == null || contextValid());
+        }
+
+        private void RunM1(CancellationToken token, ref bool mouseTouched, Func<bool> contextValid)
         {
             var left = new Binding(BindingKind.LeftMouse);
             var click = new[] { left.Event(false), left.Event(true) };
@@ -136,7 +147,7 @@ namespace Lifium
             ReportPhase("M1 Combo: left click (1 ms target)");
             using (var waiter = new PreciseWaiter(token))
             {
-                while (!token.IsCancellationRequested && !M1StopKeyHeld())
+                while (!token.IsCancellationRequested && !M1StopKeyHeld() && (contextValid == null || contextValid()))
                 {
                     token.ThrowIfCancellationRequested();
                     mouseTouched = true;

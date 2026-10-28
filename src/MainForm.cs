@@ -20,16 +20,16 @@ namespace Lifium
         private KeySpec first, second;
         private Binding mouse;
         private KeySpec toggleKey = KeySpec.FromVk(0x50);
-        private readonly TabControl tabs = new TabControl();
-        private readonly TabPage keyboardPage = new TabPage("Keyboard"), mousePage = new TabPage("Auto Clicker"), gakuranPage = new TabPage("Gakuran"), guidePage = new TabPage("Guide");
+        private readonly PageHost tabs = new PageHost();
+        private readonly Panel keyboardPage = new Panel { Text="Keyboard" }, mousePage = new Panel { Text="Auto Clicker" }, gakuranPage = new Panel { Text="Gakuran" }, guidePage = new Panel { Text="Guide" };
         private readonly Panel presetList = new Panel(), presetDetail = new Panel();
         private readonly Label presetTitle = new Label(), presetDescription = new Label(), presetSequence = new Label();
         private PresetKind? selectedPreset, activePreset;
         private bool presetBusy;
         private bool guideViewerOpen;
         private string presetPhase, presetFailure;
-        private readonly Button firstButton = new Button(), secondButton = new Button(), clearFirst = new Button(), clearSecond = new Button();
-        private readonly Button toggleKeyButton = new Button(), startButton = new Button();
+        private readonly Button firstButton = new DarkButton(), secondButton = new DarkButton(), clearFirst = new DarkButton(), clearSecond = new DarkButton();
+        private readonly Button toggleKeyButton = new DarkButton(), startButton = new DarkButton();
         private readonly RadioButton hold = new RadioButton(), repeat = new RadioButton();
         private readonly MillisecondBox keyboardInterval = new MillisecondBox(), mouseInterval = new MillisecondBox();
         private readonly ComboBox mouseChoice = new ComboBox();
@@ -44,33 +44,30 @@ namespace Lifium
         private bool activeRepeat, activeMouse;
         private int activeInterval;
         private Bitmap guideImage, awakeningImage;
+        private IntPtr targetWindow;
+        private string targetDisplay;
         private readonly string configPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lifium", "settings.txt");
-        private static readonly Color Accent = Color.White, Muted = Color.FromArgb(160, 160, 160);
+        private static readonly Color Accent = Color.FromArgb(43,43,48), Muted = Color.FromArgb(148,148,158);
 
         internal MainForm()
         {
+            SuspendLayout();
             Text = "GAKURAN AUTO AWAKENING TRAINING APP";
-            ClientSize = new Size(620, 646);
+            ClientSize = new Size(680, 612);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 10);
-            BackColor = Color.FromArgb(16, 16, 16);
+            BackColor = Color.FromArgb(18, 18, 20);
             ForeColor = Color.White;
-            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None;
             Icon = SystemIcons.Application;
 
-            LabelAt(this, "GAKURAN AUTO AWAKENING\nTRAINING APP", 24, 18, 570, 70).Font = new Font("Segoe UI", 18, FontStyle.Bold);
-            tabs.SetBounds(24, 103, 572, 322);
+            LabelAt(this, "GAKURAN", 28, 21, 624, 38).Font = new Font("Segoe UI", 20, FontStyle.Bold);
+            LabelAt(this, "AUTO AWAKENING TRAINING APP", 30, 67, 624, 22).Font = new Font("Segoe UI", 9);
+            tabs.SetBounds(28, 115, 624, 334);
             tabs.TabPages.AddRange(new[] { keyboardPage, mousePage, gakuranPage, guidePage });
-            foreach (TabPage page in tabs.TabPages) { page.BackColor = Color.FromArgb(22, 22, 22); page.UseVisualStyleBackColor = false; }
-            tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
-            tabs.ItemSize = new Size(120, 32); tabs.SizeMode = TabSizeMode.Fixed;
-            tabs.DrawItem += delegate(object sender, DrawItemEventArgs e) {
-                bool selected = tabs.SelectedIndex == e.Index;
-                using (var brush = new SolidBrush(selected ? Color.FromArgb(40,40,40) : Color.FromArgb(16,16,16))) e.Graphics.FillRectangle(brush, e.Bounds);
-                TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, Font, e.Bounds, selected ? Color.White : Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            };
+            tabs.Initialize();
             Controls.Add(tabs);
             BuildKeyboardPage();
             BuildMousePage();
@@ -87,19 +84,20 @@ namespace Lifium
                 Stop(); Save();
             };
 
-            LabelAt(this, "Toggle shortcut", 26, 444, 266, 24);
-            SetupButton(this, toggleKeyButton, 26, 475, 570, 38, Color.White, Color.FromArgb(37, 43, 58));
+            LabelAt(this, "TOGGLE SHORTCUT", 30, 471, 300, 22);
+            SetupButton(this, toggleKeyButton, 30, 504, 300, 44, Color.White, Color.FromArgb(37, 43, 58));
             toggleKeyButton.Click += delegate { BeginCapture(3); };
-            SetupButton(this, startButton, 26, 535, 570, 46, Accent, Color.White);
+            SetupButton(this, startButton, 352, 504, 300, 44, Accent, Color.White);
+            ((DarkButton)startButton).Primary = true;
             startButton.Font = new Font("Segoe UI", 11, FontStyle.Bold);
             startButton.Click += delegate { Toggle(true); };
-            status.SetBounds(26, 595, 570, 39); status.Font = new Font("Segoe UI", 10, FontStyle.Bold); Controls.Add(status);
+            status.SetBounds(30, 571, 622, 28); status.Font = new Font("Segoe UI", 10, FontStyle.Bold); Controls.Add(status);
 
             pulse.Tick += Pulse;
             countdown.Interval = 1000;
             countdown.Tick += delegate { --seconds; if (seconds <= 0) { countdown.Stop(); pending = false; StartPrepared(); } else RefreshView(); };
             guard.Interval = 100;
-            guard.Tick += delegate { if (running && MouseOverLifium()) { Stop(); Notice("Stopped: move the pointer outside Lifium."); } };
+            guard.Tick += delegate { if (running) CheckRunContext(); };
             LoadSettings();
             ready = true;
             ApplyTheme(this);
@@ -107,36 +105,55 @@ namespace Lifium
             Deactivate += delegate { if (capture != 0) { capture = 0; RefreshView(); } };
             SystemEvents.SessionSwitch += SessionSwitch;
             SystemEvents.PowerModeChanged += PowerModeChanged;
+            SystemEvents.DisplaySettingsChanging += DisplaySettingsChanging;
+            // Scale the completed hierarchy once, rather than scaling an empty
+            // form and adding unscaled controls afterwards.
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(true);
         }
 
         private void BuildKeyboardPage()
         {
-            LabelAt(keyboardPage, "First key", 20, 18, 240, 24);
-            LabelAt(keyboardPage, "Second key (optional)", 294, 18, 246, 24);
-            SetupButton(keyboardPage, firstButton, 20, 49, 202, 42, Color.White, Color.FromArgb(37, 43, 58));
-            SetupButton(keyboardPage, secondButton, 294, 49, 202, 42, Color.White, Color.FromArgb(37, 43, 58));
-            SetupButton(keyboardPage, clearFirst, 228, 49, 36, 42, Color.White, Muted);
-            SetupButton(keyboardPage, clearSecond, 502, 49, 36, 42, Color.White, Muted);
+            LabelAt(keyboardPage, "First key", 24, 24, 250, 24);
+            LabelAt(keyboardPage, "Second key (optional)", 330, 24, 270, 24);
+            SetupButton(keyboardPage, firstButton, 24, 62, 224, 48, Color.White, Color.FromArgb(37, 43, 58));
+            SetupButton(keyboardPage, secondButton, 330, 62, 224, 48, Color.White, Color.FromArgb(37, 43, 58));
+            SetupButton(keyboardPage, clearFirst, 258, 62, 40, 48, Color.White, Muted);
+            SetupButton(keyboardPage, clearSecond, 564, 62, 40, 48, Color.White, Muted);
             clearFirst.Text = clearSecond.Text = "×";
             clearFirst.AccessibleName = "Clear first key"; clearSecond.AccessibleName = "Clear second key";
             firstButton.Click += delegate { BeginCapture(1); };
             secondButton.Click += delegate { BeginCapture(2); };
             clearFirst.Click += delegate { capture = 0; Stop(); first = null; Save(); RefreshView(); };
             clearSecond.Click += delegate { capture = 0; Stop(); second = null; Save(); RefreshView(); };
-            hold.Text = "Hold"; hold.SetBounds(20, 117, 244, 28); hold.Checked = true;
-            repeat.Text = "Repeat"; repeat.SetBounds(294, 117, 244, 28);
+            hold.Text = "Hold"; hold.SetBounds(24, 145, 250, 28); hold.Checked = true;
+            repeat.Text = "Repeat"; repeat.SetBounds(330, 145, 260, 28);
+            foreach (var mode in new[] { hold, repeat }) {
+                mode.Appearance=Appearance.Button; mode.FlatStyle=FlatStyle.Flat; mode.UseVisualStyleBackColor=false;
+                mode.Height=42; mode.TextAlign=ContentAlignment.MiddleCenter;
+                mode.FlatAppearance.BorderColor=Color.FromArgb(54,54,62);
+                mode.FlatAppearance.CheckedBackColor=Color.FromArgb(48,48,56);
+                mode.FlatAppearance.MouseOverBackColor=Color.FromArgb(44,44,50);
+            }
             keyboardPage.Controls.Add(hold); keyboardPage.Controls.Add(repeat);
             hold.CheckedChanged += delegate { if (ready && !syncing) { Stop(); Save(); } };
-            LabelAt(keyboardPage, "Repeat interval", 20, 172, 240, 26);
-            SetupInterval(keyboardPage, keyboardInterval, 294, 169);
+            LabelAt(keyboardPage, "Repeat interval", 24, 217, 250, 28);
+            SetupInterval(keyboardPage, keyboardInterval, 330, 212);
         }
 
         private void BuildMousePage()
         {
-            LabelAt(mousePage, "Mouse button", 20, 18, 518, 24);
+            LabelAt(mousePage, "Mouse button", 24, 24, 576, 24);
             mouseChoice.DropDownStyle = ComboBoxStyle.DropDownList;
+            mouseChoice.FlatStyle=FlatStyle.Flat; mouseChoice.DrawMode=DrawMode.OwnerDrawFixed; mouseChoice.ItemHeight=26;
+            mouseChoice.DrawItem += delegate(object sender, DrawItemEventArgs e) {
+                if(e.Index<0) return;
+                using(var brush=new SolidBrush((e.State & DrawItemState.Selected)!=0 ? Color.FromArgb(48,48,55) : Color.FromArgb(28,28,32))) e.Graphics.FillRectangle(brush,e.Bounds);
+                TextRenderer.DrawText(e.Graphics,mouseChoice.Items[e.Index].ToString(),Font,Rectangle.Inflate(e.Bounds,-9,0),Color.FromArgb(224,224,230),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            };
             mouseChoice.Items.AddRange(new[] { "Choose a mouse button...", "Left click", "Right click" });
-            mouseChoice.SetBounds(20, 50, 518, 30); mouseChoice.SelectedIndex = 0;
+            mouseChoice.SetBounds(24, 62, 576, 34); mouseChoice.SelectedIndex = 0;
             mousePage.Controls.Add(mouseChoice);
             mouseChoice.SelectedIndexChanged += delegate {
                 if (!ready || syncing) return;
@@ -145,8 +162,8 @@ namespace Lifium
                 mouse = selected == 1 ? new Binding(BindingKind.LeftMouse) : selected == 2 ? new Binding(BindingKind.RightMouse) : null;
                 Save(); RefreshView();
             };
-            LabelAt(mousePage, "Click interval", 20, 124, 240, 26);
-            SetupInterval(mousePage, mouseInterval, 294, 121);
+            LabelAt(mousePage, "Click interval", 24, 161, 250, 28);
+            SetupInterval(mousePage, mouseInterval, 330, 156);
         }
 
         private void BuildGuidePage()
@@ -164,7 +181,7 @@ namespace Lifium
         }
         private void AddGuideCard(string title, int y, Action open)
         {
-            var button = new Button(); SetupButton(guidePage, button, 20, y, 518, 62, Color.Black, Color.White);
+            var button = new DarkButton(); SetupButton(guidePage, button, 24, y, 576, 64, Color.Black, Color.White);
             button.Text = title + "   >"; button.TextAlign = ContentAlignment.MiddleLeft; button.Padding = new Padding(18,0,0,0);
             button.Click += delegate { open(); };
         }
@@ -181,6 +198,8 @@ namespace Lifium
                 var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.Black };
                 scroll.Controls.Add(new PictureBox { Image = image, SizeMode = PictureBoxSizeMode.AutoSize, Location = new Point(0,0) });
                 viewer.Controls.Add(scroll); guideViewerOpen = true;
+                int dark=1;
+                try { if(DwmSetWindowAttribute(viewer.Handle,20,ref dark,4)!=0) DwmSetWindowAttribute(viewer.Handle,19,ref dark,4); } catch { }
                 try { viewer.ShowDialog(this); } finally { guideViewerOpen = false; }
             }
         }
@@ -189,20 +208,20 @@ namespace Lifium
         {
             presetList.Dock = presetDetail.Dock = DockStyle.Fill;
             gakuranPage.Controls.Add(presetList); gakuranPage.Controls.Add(presetDetail);
-            var taijutsu = new Button(); var combo = new Button();
-            SetupButton(presetList, taijutsu, 20, 26, 248, 160, Color.White, Color.FromArgb(37, 43, 58));
-            SetupButton(presetList, combo, 286, 26, 252, 160, Color.White, Color.FromArgb(37, 43, 58));
-            taijutsu.Text = "01\n\nTAIJUTSU RUN"; combo.Text = "02\n\nM1 COMBO";
-            taijutsu.TextAlign = combo.TextAlign = ContentAlignment.MiddleLeft; taijutsu.Padding = combo.Padding = new Padding(18);
-            taijutsu.Font = combo.Font = new Font("Segoe UI", 12, FontStyle.Bold);
+            var taijutsu = new DarkButton(); var combo = new DarkButton();
+            SetupButton(presetList, taijutsu, 24, 24, 276, 196, Color.White, Color.FromArgb(37, 43, 58));
+            SetupButton(presetList, combo, 324, 24, 276, 196, Color.White, Color.FromArgb(37, 43, 58));
+            var runCard=(DarkButton)taijutsu; runCard.Card=true; runCard.CardNumber="01"; runCard.CardTitle="TAIJUTSU RUN"; runCard.CardNote="20s run / 10s rest";
+            var comboCard=(DarkButton)combo; comboCard.Card=true; comboCard.CardNumber="02"; comboCard.CardTitle="M1 COMBO"; comboCard.CardNote="Left click / 1 ms target";
+            taijutsu.AccessibleName="TAIJUTSU RUN"; combo.AccessibleName="M1 COMBO";
             taijutsu.Click += delegate { OpenPreset(PresetKind.TaijutsuRun); };
             combo.Click += delegate { OpenPreset(PresetKind.M1Combo); };
-            var back = new Button();
-            SetupButton(presetDetail, back, 20, 12, 86, 30, Color.White, Muted); back.Text = "< Back";
+            var back = new DarkButton();
+            SetupButton(presetDetail, back, 24, 20, 96, 36, Color.White, Muted); back.Text = "< Back";
             back.Click += delegate { capture = 0; Stop(); selectedPreset = null; Save(); RefreshView(); };
-            presetTitle.SetBounds(20, 59, 518, 32); presetTitle.Font = new Font("Segoe UI", 14, FontStyle.Bold);
+            presetTitle.SetBounds(24, 91, 576, 36); presetTitle.Font = new Font("Segoe UI", 14, FontStyle.Bold);
             presetDescription.SetBounds(20, 103, 518, 27); presetDescription.ForeColor = Muted;
-            presetSequence.SetBounds(20, 145, 518, 47); presetSequence.ForeColor = Muted;
+            presetSequence.SetBounds(24, 153, 576, 92); presetSequence.ForeColor = Muted;
             presetDetail.Controls.Add(presetTitle); presetDetail.Controls.Add(presetSequence);
             presetDetail.Visible = false;
         }
@@ -231,9 +250,9 @@ namespace Lifium
 
         private void SetupInterval(Control parent, MillisecondBox control, int x, int y)
         {
-            control.SetBounds(x, y, 154, 30); control.Value = 100;
+            control.SetBounds(x, y, 194, 36); control.Font = new Font("Segoe UI", 12); control.Value = 100;
             control.AccessibleName = "Interval in milliseconds"; parent.Controls.Add(control);
-            LabelAt(parent, "ms", x + 166, y + 3, 60, 26).ForeColor = Muted;
+            LabelAt(parent, "ms", x + 210, y + 5, 60, 28).ForeColor = Muted;
             control.ValueChanged += delegate { if (ready && !syncing) { Stop(); Save(); } };
         }
         private static Label LabelAt(Control parent, string text, int x, int y, int w, int h)
@@ -242,8 +261,8 @@ namespace Lifium
         }
         private static void SetupButton(Control parent, Button button, int x, int y, int w, int h, Color background, Color foreground)
         {
-            button.SetBounds(x, y, w, h); button.BackColor = background; button.ForeColor = foreground;
-            button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderColor = Color.FromArgb(217, 221, 233);
+            button.SetBounds(x, y, w, h); button.BackColor = Color.FromArgb(28,28,32); button.ForeColor = Color.FromArgb(235,235,238);
+            button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderColor = Color.FromArgb(53,53,59);
             button.Cursor = Cursors.Hand; parent.Controls.Add(button);
         }
         private int PressDuration { get { return Math.Min(30, Math.Max(1, activeInterval / 2)); } }
@@ -279,7 +298,7 @@ namespace Lifium
                 bool down = message.ToInt64() == 0x100 || message.ToInt64() == 0x104;
                 bool up = message.ToInt64() == 0x101 || message.ToInt64() == 0x105;
                 if (!down && !up) return Native.CallNextHookEx(hook, code, message, data);
-                if (down && activePreset == PresetKind.M1Combo && (running || pending || presetBusy) && (key.vk == 0x12 || key.vk == 0xa4 || key.vk == 0xa5 || key.vk == 0x5b || key.vk == 0x5c))
+                if (down && (running || pending || presetBusy) && (key.vk == 0x12 || key.vk == 0xa4 || key.vk == 0xa5 || key.vk == 0x5b || key.vk == 0x5c))
                 {
                     presets.Stop();
                     Post(delegate { capture = 0; Stop(); });
@@ -335,6 +354,7 @@ namespace Lifium
         private void BeginCapture(int slot) { Stop(); capture = slot; RefreshView(); }
         private bool PrepareRun()
         {
+            if (AltOrWindowsHeld()) { Notice("Release Alt and Windows keys before starting."); return false; }
             if (presetBusy || presets.IsRunning) { Notice("Stopping the previous preset..."); return false; }
             if (guideViewerOpen) { Notice("Close the enlarged guide before starting."); return false; }
             if (tabs.SelectedTab == guidePage) { Notice("Choose a tool or a Gakuran preset to start."); return false; }
@@ -345,7 +365,7 @@ namespace Lifium
                 if (!selectedPreset.HasValue) { Notice("Choose TAIJUTSU RUN or M1 COMBO."); return false; }
                 activePreset = selectedPreset;
                 activeMouse = selectedPreset.Value == PresetKind.M1Combo;
-                if (activeMouse && AltOrWindowsHeld()) { Notice("Release Alt and Windows keys before starting M1 COMBO."); return false; }
+                if (AltOrWindowsHeld()) { Notice("Release Alt and Windows keys before starting."); return false; }
                 return true;
             }
             activeMouse = tabs.SelectedTab == mousePage;
@@ -372,21 +392,24 @@ namespace Lifium
         }
         private void StartPrepared()
         {
-            if (activePreset == PresetKind.M1Combo && AltOrWindowsHeld()) { Stop(); Notice("M1 COMBO stopped: Alt or Windows key is pressed."); return; }
+            if (AltOrWindowsHeld()) { Stop(); Notice("Stopped: Alt or Windows key is pressed."); return; }
             if (MouseOverLifium()) { Stop(); Notice("Move the pointer outside Lifium, then start."); return; }
+            targetWindow = Native.GetForegroundWindow();
+            targetDisplay = Screen.FromPoint(Cursor.Position).DeviceName;
+            if (targetWindow == IntPtr.Zero) { Stop(); Notice("Choose a target window first."); return; }
             try
             {
                 if (activePreset.HasValue)
                 {
                     presetBusy = true; running = true; presetPhase = "Starting..."; presetFailure = null;
-                    try { presets.Start(activePreset.Value); }
+                    try { presets.Start(activePreset.Value, delegate { return Native.GetForegroundWindow() == targetWindow && Screen.FromPoint(Cursor.Position).DeviceName == targetDisplay; }); }
                     catch { presetBusy = false; running = false; activePreset = null; throw; }
-                    if (activeMouse) guard.Start();
+                    guard.Start();
                     RefreshView(); return;
                 }
                 engine.Down(activeFirst, activeSecond); running = true;
                 if (activeRepeat) { pulse.Interval = PressDuration; pulse.Start(); }
-                if (activeMouse) guard.Start();
+                guard.Start();
                 RefreshView();
             }
             catch (Exception ex) { Fail(ex); }
@@ -395,10 +418,18 @@ namespace Lifium
         {
             return (Native.GetAsyncKeyState(0x12) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x5b) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x5c) & 0x8000) != 0;
         }
+        private bool CheckRunContext()
+        {
+            if (AltOrWindowsHeld() || Native.GetForegroundWindow() != targetWindow || Screen.FromPoint(Cursor.Position).DeviceName != targetDisplay || MouseOverLifium())
+            {
+                Stop(); Notice("Stopped: Alt/Windows or window/display changed."); return false;
+            }
+            return true;
+        }
         private void Pulse(object sender, EventArgs e)
         {
             if (!running || !activeRepeat) return;
-            if (MouseOverLifium()) { Stop(); Notice("Stopped: move the pointer outside Lifium."); return; }
+            if (!CheckRunContext()) return;
             try
             {
                 if (engine.HasHeld) { engine.Up(); pulse.Interval = Math.Max(1, activeInterval - PressDuration); }
@@ -438,12 +469,12 @@ namespace Lifium
                 bool taijutsu = selectedPreset.Value == PresetKind.TaijutsuRun;
                 presetTitle.Text = taijutsu ? "TAIJUTSU RUN" : "M1 COMBO";
                 presetDescription.Text = taijutsu ? "taijutsu quest setted run" : "Continuous left click";
-                presetSequence.Text = taijutsu ? "W + Left Shift\n20 seconds running  ·  10 seconds resting  ·  repeat" : "Left mouse button  ·  1 ms target interval\nAlt / Windows stops automatically";
+                presetSequence.Text = taijutsu ? "W + Left Shift\n20 seconds running / 10 seconds resting\nAlt or Windows stops the routine" : "Left mouse button  ·  1 ms target interval\nAlt / Windows stops automatically";
             }
             bool stopping = presetBusy && !running;
             startButton.Enabled = !stopping && tabs.SelectedTab != guidePage && (tabs.SelectedTab != gakuranPage || selectedPreset.HasValue);
-            startButton.Text = stopping ? "Stopping..." : busy ? "Stop  ·  " + toggleKey.Name : "Start  ·  " + toggleKey.Name;
-            startButton.BackColor = busy ? Color.FromArgb(215, 215, 215) : Accent;
+            startButton.Text = stopping ? "Stopping..." : busy ? "Stop" : "Start";
+            startButton.BackColor = Accent; startButton.Invalidate();
             status.Text = capture != 0 ? "Press a key. Escape cancels." : stopping ? "Stopping the preset..." : pending ? "Starting in " + seconds + " seconds..." : running && activePreset.HasValue ? presetPhase : running ? "Running  ·  " + activeFirst.Name + (activeSecond == null ? "" : " + " + activeSecond.Name) : tabs.SelectedTab == guidePage ? "Guide  ·  Image and awakening reference" : "Ready";
             status.ForeColor = running ? Color.White : Muted;
         }
@@ -479,13 +510,11 @@ namespace Lifium
         private void ApplyTheme(Control parent)
         {
             foreach (Control control in parent.Controls) {
-                if (control is Button) {
-                    var b=(Button)control; bool primary=b==startButton;
-                    b.BackColor=primary ? Color.White : Color.FromArgb(29,29,29); b.ForeColor=primary ? Color.Black : Color.White;
-                    b.FlatAppearance.BorderColor=Color.FromArgb(64,64,64); b.FlatAppearance.MouseOverBackColor=Color.FromArgb(65,65,65);
-                } else if (control is TextBox || control is ComboBox) { control.BackColor=Color.FromArgb(29,29,29); control.ForeColor=Color.White; }
-                else if (control is Label || control is RadioButton) { control.ForeColor=Color.FromArgb(205,205,205); }
-                else if (!(control is TabControl)) { control.BackColor=Color.FromArgb(22,22,22); control.ForeColor=Color.White; }
+                if (control is DarkButton) { control.ForeColor=Color.FromArgb(235,235,238); }
+                else if (control is TextBox || control is ComboBox) { control.BackColor=Color.FromArgb(31,31,35); control.ForeColor=Color.FromArgb(226,226,232); }
+                else if (control is Label) { control.BackColor=Color.Transparent; control.ForeColor=Color.FromArgb(169,169,180); }
+                else if (control is RadioButton) { control.BackColor=Color.FromArgb(28,28,32); control.ForeColor=Color.FromArgb(218,218,224); }
+                else if (!(control is PageHost)) { control.BackColor=Color.FromArgb(24,24,27); control.ForeColor=Color.FromArgb(226,226,232); }
                 ApplyTheme(control);
             }
         }
@@ -498,11 +527,13 @@ namespace Lifium
         {
             if (e.Mode == PowerModes.Suspend) Post(delegate { capture = 0; physicalDown.Clear(); swallowed.Clear(); Stop(); });
         }
+        private void DisplaySettingsChanging(object sender, EventArgs e) { Post(delegate { capture = 0; Stop(); }); }
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             capture = 0; Save(); closing = true; Stop();
             if (hook != IntPtr.Zero) { Native.UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
             SystemEvents.SessionSwitch -= SessionSwitch; SystemEvents.PowerModeChanged -= PowerModeChanged;
+            SystemEvents.DisplaySettingsChanging -= DisplaySettingsChanging;
             pulse.Dispose(); countdown.Dispose(); guard.Dispose();
             if (presets != null) presets.Dispose();
             if (guideImage != null) guideImage.Dispose();
