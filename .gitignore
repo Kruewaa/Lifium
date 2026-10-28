@@ -1,0 +1,15 @@
+# Build outputs
+bin/
+obj/
+*.pdb
+*.exe
+
+# Editor and local files
+.vs/
+.idea/
+*.user
+*.suo
+settings.txt
+test-results.txt
+Thumbs.db
+Desktop.ini
