@@ -13,3 +13,12 @@ settings.txt
 test-results.txt
 Thumbs.db
 Desktop.ini
+
+# Signing credentials must remain private.
+*.pfx
+*.p12
+*.key
+*.pem
+.env
+.env.*
+work/

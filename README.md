@@ -17,6 +17,8 @@ There is one shared configurable toggle shortcut, initially **P**. Click its but
 
 All modes stop on Alt or Windows, switching the foreground window, moving the pointer to another display, display reconfiguration, session lock or suspend. Starting is blocked while Alt or Windows is held. The target window is captured when the countdown ends, so switch to the intended window before that. Window/display checks run every 100 ms, with an additional check before each normal repeated input.
 
+After an Alt/Windows or foreground-window interruption, the app shows a blurred in-window notice: "U changed ur app press again your shortcut button to continue", with a smaller "click to dismiss" underneath. Clicking the notice or pressing Escape dismisses it without starting any automation. The shared toggle shortcut can resume after modifiers are released and the previous run has released its inputs. The notice never opens a topmost window or brings the app over another program.
+
 Intervals accept positive whole milliseconds. Actual timing depends on Windows and the target application; a 1 ms target does not guarantee 1000 clicks per second. Standard Windows SendInput is used. Some games block simulated input; if the target runs as administrator, the app may need the same permission level.
 
 ## Build
@@ -25,7 +27,29 @@ Intervals accept positive whole milliseconds. Actual timing depends on Windows a
 .\build.ps1
 ```
 
-The built-in .NET Framework compiler builds `src/*.cs` into `bin/Lifium.exe` and embeds both PNG guides. No app execution or tests are part of the build script.
+The built-in .NET Framework compiler builds `src/*.cs` into `bin/Lifium.exe` and embeds both PNG guides, the owner-selected multi-size icon and an `asInvoker` manifest. It does not request elevation automatically. No app execution or tests are part of the build script.
+
+To also update the repository download and checksum:
+
+```powershell
+.\build.ps1 -PublishDownload
+```
+
+## Windows publisher identity and security warnings
+
+The current release is **unsigned**. The Company field in file properties is metadata, not proof of a verified publisher. The new icon and normal-user manifest do not remove SmartScreen or Smart App Control reputation warnings, and those warnings alone are not a malware verdict.
+
+When you have a trusted code-signing certificate with its private key installed in your own Windows certificate store, you can sign the final binary and verify its timestamp before publishing:
+
+```powershell
+.\build.ps1 -SigningCertificateThumbprint YOUR_CERTIFICATE_THUMBPRINT -PublishDownload
+```
+
+Signing fails closed if the selected certificate, trusted signature or timestamp cannot be verified. Keep signing credentials out of Git. No self-signed root is installed and no Windows security setting or antivirus exclusion is changed. Even a valid signature does not guarantee immediate SmartScreen reputation or a clean verdict from every antivirus.
+
+The adjacent `downloads/Lifium.exe.sha256` identifies the published binary; a matching checksum checks file integrity, not malware safety. If Defender identifies an actual threat, retain its exact detection name and submit the file to Microsoft's developer review rather than disabling protection.
+
+Official references: [SmartScreen reputation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [Microsoft software-developer file review](https://www.microsoft.com/en-us/wdsi/filesubmission).
 
 ## Privacy
 

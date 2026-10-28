@@ -21,6 +21,9 @@ namespace Lifium
         private Binding mouse;
         private KeySpec toggleKey = KeySpec.FromVk(0x50);
         private readonly PageHost tabs = new PageHost();
+        private readonly ContextPauseOverlay contextPause = new ContextPauseOverlay();
+        private bool contextNoticeVisible;
+        private Icon applicationIcon;
         private readonly Panel keyboardPage = new Panel { Text="Keyboard" }, mousePage = new Panel { Text="Auto Clicker" }, gakuranPage = new Panel { Text="Gakuran" }, guidePage = new Panel { Text="Guide" };
         private readonly Panel presetList = new Panel(), presetDetail = new Panel();
         private readonly Label presetTitle = new Label(), presetDescription = new Label(), presetSequence = new Label();
@@ -61,7 +64,14 @@ namespace Lifium
             BackColor = Color.FromArgb(18, 18, 20);
             ForeColor = Color.White;
             AutoScaleMode = AutoScaleMode.None;
-            Icon = SystemIcons.Application;
+            using (Stream iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Lifium.AppIcon"))
+            {
+                if (iconStream != null)
+                {
+                    using (var loadedIcon = new Icon(iconStream)) applicationIcon = (Icon)loadedIcon.Clone();
+                    Icon = applicationIcon;
+                }
+            }
 
             LabelAt(this, "GAKURAN", 28, 21, 624, 38).Font = new Font("Segoe UI", 20, FontStyle.Bold);
             LabelAt(this, "AUTO AWAKENING TRAINING APP", 30, 67, 624, 22).Font = new Font("Segoe UI", 9);
@@ -102,6 +112,9 @@ namespace Lifium
             ready = true;
             ApplyTheme(this);
             RefreshView();
+            Controls.Add(contextPause);
+            contextPause.DismissRequested += delegate { DismissContextNotice(); };
+            Activated += delegate { if (contextNoticeVisible) contextPause.Select(); };
             Deactivate += delegate { if (capture != 0) { capture = 0; RefreshView(); } };
             SystemEvents.SessionSwitch += SessionSwitch;
             SystemEvents.PowerModeChanged += PowerModeChanged;
@@ -301,7 +314,9 @@ namespace Lifium
                 if (down && (running || pending || presetBusy) && (key.vk == 0x12 || key.vk == 0xa4 || key.vk == 0xa5 || key.vk == 0x5b || key.vk == 0x5c))
                 {
                     presets.Stop();
-                    Post(delegate { capture = 0; Stop(); });
+                    // Remember the interruption even if the worker finishes
+                    // releasing its inputs before this UI callback executes.
+                    Post(delegate { StopForContextChange(true); });
                 }
                 int identity = (int)key.scan | ((key.flags & 1) != 0 ? 256 : 0);
                 bool fresh = down && physicalDown.Add(identity);
@@ -384,6 +399,13 @@ namespace Lifium
         }
         private void Toggle(bool fromButton)
         {
+            if (contextNoticeVisible)
+            {
+                if (fromButton) return;
+                if (presetBusy || presets.IsRunning) { Notice("Stopping the previous preset..."); return; }
+                if (AltOrWindowsHeld()) return;
+                DismissContextNotice();
+            }
             if (running || pending || presetBusy) { Stop(); return; }
             capture = 0;
             if (!PrepareRun()) return;
@@ -402,7 +424,14 @@ namespace Lifium
                 if (activePreset.HasValue)
                 {
                     presetBusy = true; running = true; presetPhase = "Starting..."; presetFailure = null;
-                    try { presets.Start(activePreset.Value, delegate { return Native.GetForegroundWindow() == targetWindow && Screen.FromPoint(Cursor.Position).DeviceName == targetDisplay; }); }
+                    try { presets.Start(activePreset.Value, delegate {
+                        if (Native.GetForegroundWindow() != targetWindow)
+                        {
+                            Post(delegate { StopForContextChange(true); });
+                            return false;
+                        }
+                        return Screen.FromPoint(Cursor.Position).DeviceName == targetDisplay;
+                    }); }
                     catch { presetBusy = false; running = false; activePreset = null; throw; }
                     guard.Start();
                     RefreshView(); return;
@@ -420,7 +449,11 @@ namespace Lifium
         }
         private bool CheckRunContext()
         {
-            if (AltOrWindowsHeld() || Native.GetForegroundWindow() != targetWindow || Screen.FromPoint(Cursor.Position).DeviceName != targetDisplay || MouseOverLifium())
+            if (AltOrWindowsHeld() || Native.GetForegroundWindow() != targetWindow)
+            {
+                StopForContextChange(false); return false;
+            }
+            if (Screen.FromPoint(Cursor.Position).DeviceName != targetDisplay || MouseOverLifium())
             {
                 Stop(); Notice("Stopped: Alt/Windows or window/display changed."); return false;
             }
@@ -443,6 +476,21 @@ namespace Lifium
             running = false; pending = false;
             pulse.Stop(); countdown.Stop(); guard.Stop();
             ReleaseInputs();
+            if (!closing && ready) RefreshView();
+        }
+        private void StopForContextChange(bool interrupted)
+        {
+            bool show = interrupted || running || pending || presetBusy;
+            capture = 0; Stop();
+            if (!show || closing || contextNoticeVisible) return;
+            contextNoticeVisible = true;
+            contextPause.Present(this);
+            if (ContainsFocus) contextPause.Select();
+        }
+        private void DismissContextNotice()
+        {
+            contextNoticeVisible = false;
+            contextPause.Dismiss();
             if (!closing && ready) RefreshView();
         }
         private void Fail(Exception ex)
@@ -538,6 +586,8 @@ namespace Lifium
             if (presets != null) presets.Dispose();
             if (guideImage != null) guideImage.Dispose();
             if (awakeningImage != null) awakeningImage.Dispose();
+            contextPause.Dispose();
+            if (applicationIcon != null) applicationIcon.Dispose();
             base.OnFormClosing(e);
         }
     }

@@ -14,10 +14,10 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("GAKURAN AUTO AWAKENING TRAINING APP")]
 [assembly: AssemblyProduct("GAKURAN AUTO AWAKENING TRAINING APP")]
 [assembly: AssemblyDescription("A simple keyboard holder and mouse auto clicker for Windows.")]
-[assembly: AssemblyCompany("Lifium contributors")]
-[assembly: AssemblyCopyright("Copyright (c) 2026 Lifium contributors")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyCompany("Kruewaa")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Kruewaa")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace Lifium
 {
