@@ -14,15 +14,13 @@ if (-not (Test-Path -LiteralPath $compilerPath)) {
 
 $sourceDirectory = Join-Path $PSScriptRoot 'src'
 $sourcePaths = @(Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.cs' -File | Select-Object -ExpandProperty FullName)
-$guidePath = Join-Path $PSScriptRoot 'assets\hourly-caps.png'
-$awakeningPath = Join-Path $PSScriptRoot 'assets\awakening-guide.png'
 $iconPath = Join-Path $PSScriptRoot 'assets\Lifium.ico'
 $manifestPath = Join-Path $sourceDirectory 'app.manifest'
 $outputDirectory = Join-Path $PSScriptRoot 'bin'
 $outputPath = Join-Path $outputDirectory 'Lifium.exe'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
-& $compilerPath /nologo /target:winexe /platform:anycpu /optimize+ /debug- /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/win32icon:$iconPath" "/win32manifest:$manifestPath" "/resource:$iconPath,Lifium.AppIcon" "/resource:$guidePath,Lifium.GuideHourlyCaps" "/resource:$awakeningPath,Lifium.AwakeningGuide" "/out:$outputPath" $sourcePaths
+& $compilerPath /nologo /target:winexe /platform:anycpu /optimize+ /debug- /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/win32icon:$iconPath" "/win32manifest:$manifestPath" "/resource:$iconPath,Lifium.AppIcon" "/out:$outputPath" $sourcePaths
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE."
 }

@@ -10,10 +10,21 @@ namespace Lifium
     // window, focus stealing or automatic macro restart.
     internal sealed class ContextPauseOverlay : Control
     {
-        internal const string Message = "U changed ur app press again your shortcut button to continue";
-        internal const string Hint = "click to dismiss";
+        internal string Message = "U changed ur app press again your shortcut button to continue";
+        internal string Hint = "click to dismiss";
         private Bitmap preview;
         internal event EventHandler DismissRequested;
+
+        internal void SetLanguage(bool turkish)
+        {
+            Message = turkish
+                ? "Uygulamayı değiştirdin, devam etmek için kısayol tuşuna tekrar bas"
+                : "U changed ur app press again your shortcut button to continue";
+            Hint = turkish ? "kapatmak için tıkla" : "click to dismiss";
+            AccessibleName = Message;
+            AccessibleDescription = Hint + ". Escape also dismisses. Only the toggle shortcut resumes.";
+            Invalidate();
+        }
 
         internal ContextPauseOverlay()
         {

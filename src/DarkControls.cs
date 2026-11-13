@@ -10,12 +10,10 @@ namespace Lifium
     internal class DarkButton : Button
     {
         private bool hover;
-        internal bool Primary;
-        internal bool Selected;
-        internal bool Card;
-        internal string CardNumber;
-        internal string CardTitle;
-        internal string CardNote;
+        private bool primary, selected;
+        internal bool Primary { get { return primary; } set { if (primary != value) { primary = value; Invalidate(); } } }
+        internal bool Selected { get { return selected; } set { if (selected != value) { selected = value; Invalidate(); } } }
+        internal bool Compact;
         internal DarkButton()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -29,24 +27,12 @@ namespace Lifium
             e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
             e.Graphics.Clear(Parent == null ? Color.FromArgb(18,18,20) : Parent.BackColor);
             var rect=new Rectangle(1,1,Width-3,Height-3);
-            using (var shape=Round(rect, Card ? 12 : 8))
-            using (var fill=new SolidBrush(Color.FromArgb(!Enabled ? 23 : hover ? 47 : Primary || Selected ? 43 : Card ? 30 : 28, !Enabled ? 23 : hover ? 47 : Primary || Selected ? 43 : Card ? 30 : 28, !Enabled ? 25 : hover ? 51 : Primary || Selected ? 48 : Card ? 34 : 32)))
-            using (var border=new Pen(Color.FromArgb(hover || Selected ? 87 : 53, hover || Selected ? 87 : 53, hover || Selected ? 94 : 59)))
+            using (var shape=Round(rect, 8))
+            using (var fill=new SolidBrush(Color.FromArgb(!Enabled ? 23 : hover ? 47 : Primary || Selected ? 52 : 28, !Enabled ? 23 : hover ? 47 : Primary || Selected ? 52 : 28, !Enabled ? 25 : hover ? 51 : Primary || Selected ? 59 : 32)))
+            using (var border=new Pen(Color.FromArgb(hover || Selected ? 96 : 53, hover || Selected ? 96 : 53, hover || Selected ? 104 : 59)))
             { e.Graphics.FillPath(fill,shape); e.Graphics.DrawPath(border,shape); }
             Color ink=Enabled ? Color.FromArgb(235,235,238) : Color.FromArgb(102,102,110);
-            if (Card)
-            {
-                float scale=e.Graphics.DpiX/96f;
-                using(var small=new Font("Segoe UI",9))
-                using(var title=new Font("Segoe UI",12,FontStyle.Bold))
-                {
-                    int inset=(int)(22*scale);
-                    TextRenderer.DrawText(e.Graphics,CardNumber,small,new Rectangle(inset,(int)(20*scale),Width-inset*2,(int)(24*scale)),Color.FromArgb(125,125,135),TextFormatFlags.Left);
-                    TextRenderer.DrawText(e.Graphics,CardTitle,title,new Rectangle(inset,(int)(66*scale),Width-inset*2,(int)(34*scale)),ink,TextFormatFlags.Left|TextFormatFlags.EndEllipsis);
-                    TextRenderer.DrawText(e.Graphics,CardNote,small,new Rectangle(inset,(int)(110*scale),Width-inset*2,(int)(40*scale)),Color.FromArgb(150,150,160),TextFormatFlags.Left|TextFormatFlags.WordBreak);
-                }
-            }
-            else TextRenderer.DrawText(e.Graphics,Text,Font,Rectangle.Inflate(ClientRectangle,-12,-4),ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
+            TextRenderer.DrawText(e.Graphics,Text,Font,Compact ? Rectangle.Inflate(ClientRectangle,-2,-1) : Rectangle.Inflate(ClientRectangle,-8,-4),ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-5,-5),ink,Color.FromArgb(28,28,32));
         }
         private static GraphicsPath Round(Rectangle r,int radius)
@@ -86,6 +72,11 @@ namespace Lifium
         private void UpdatePages()
         {
             for(int i=0;i<TabPages.Count;i++) { TabPages[i].Visible=i==index; if(i<navigation.Count) { navigation[i].Selected=i==index; navigation[i].Invalidate(); } }
+        }
+        // Tab captions change with the selected language.
+        internal void UpdateTexts()
+        {
+            for(int i=0;i<TabPages.Count && i<navigation.Count;i++) navigation[i].Text=TabPages[i].Text;
         }
     }
 }

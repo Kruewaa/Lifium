@@ -11,13 +11,13 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("GAKURAN AUTO AWAKENING TRAINING APP")]
-[assembly: AssemblyProduct("GAKURAN AUTO AWAKENING TRAINING APP")]
-[assembly: AssemblyDescription("A simple keyboard holder and mouse auto clicker for Windows.")]
+[assembly: AssemblyTitle("Lifium")]
+[assembly: AssemblyProduct("Lifium")]
+[assembly: AssemblyDescription("A keyboard macro and mouse auto clicker for Windows.")]
 [assembly: AssemblyCompany("Kruewaa")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Kruewaa")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 namespace Lifium
 {
@@ -42,6 +42,14 @@ namespace Lifium
         [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern short VkKeyScanW(char character);
+        // Unicode characters that the active layout cannot produce are sent as
+        // raw text input, which every normal edit control accepts.
+        internal static Input Unicode(char character, bool up)
+        {
+            return new Input { type = 1, value = new Union { keyboard = new Keyboard {
+                scan = character, flags = 4u | (up ? 2u : 0u), extra = (UIntPtr)Marker } } };
+        }
     }
 
     internal sealed class KeySpec
@@ -183,7 +191,7 @@ namespace Lifium
         [STAThread] private static void Main()
         {
             bool created;
-            using (var mutex = new Mutex(true, "Local\\Lifium.Simple.v1", out created))
+            using (var mutex = new Mutex(true, "Local\\Lifium.v2", out created))
             {
                 if (!created) { MessageBox.Show("Lifium is already running. Open its window from the taskbar.", "Lifium"); return; }
                 Native.SetProcessDPIAware();

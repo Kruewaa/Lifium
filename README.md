@@ -1,6 +1,6 @@
-# GAKURAN AUTO AWAKENING TRAINING APP
+# LIFIUM
 
-A minimal Windows training utility with a monochrome dark interface, keyboard automation, mouse auto clicking, fixed Gakuran routines and built-in awakening references.
+A minimal Windows automation utility with a monochrome dark interface: a keyboard macro, a mouse auto clicker and a modular combo runner. English by default, with a Turkish translation.
 
 [Download the Windows app](https://github.com/Kruewaa/Gakuranawakening/raw/refs/heads/main/downloads/Lifium.exe)
 
@@ -8,18 +8,39 @@ A minimal Windows training utility with a monochrome dark interface, keyboard au
 
 Open `Lifium.exe`. The executable keeps its original filename so existing installations can be updated in place. Requires Windows 10/11 and .NET Framework 4.8; no installation or third-party packages.
 
-- **Keyboard:** assign one or two keys. Choose Hold or Repeat and type an interval in milliseconds.
-- **Auto Clicker:** choose left or right click and type an interval.
-- **Gakuran:** choose a preset card. TAIJUTSU RUN holds W + Left Shift for 20 seconds, rests for 10 seconds and repeats. M1 COMBO repeats left clicks with a 1 ms target interval. Either Alt or Windows key stops either preset, including during the Taijutsu rest period; presets cannot start while these keys are held.
-- **Guide:** Hourly caps per player/npc's, Awakening guide (static PNG), and Trello for awakening. Images open in a scrollable viewer; the Trello category opens the reference in your browser.
+The interface has three tabs: **Keyboard**, **Auto Clicker** and **Combo**. The **TR / EN** buttons at the top-left switch the whole interface between Turkish and English; English is the default.
 
-There is one shared configurable toggle shortcut, initially **P**. Click its button to change it; Escape cancels assignment. No keyboard actions or mouse button are preselected. Use the same shortcut or Stop to end a macro. Starting with the on-screen button includes a three-second countdown. Changing tabs, clicking Back or closing the app stops automation. Mouse actions stop when the pointer enters the app.
+### Keyboard
+
+**Keys** starts with a single key slot. Press **+ Add key** to add another, up to 20. Every row has its own interval in milliseconds.
+
+- **I wanna use different type of times on each key's** (on by default) makes every key repeat on its own timer, all at the same time. For example, with A at 1 ms and B at 2 ms the output is `ABABAB…`, about 200 A presses and 100 B presses in 200 ms.
+- Turning the toggle off hides the per-row boxes and shows one **Shared interval** that every key uses together.
+
+**Text** holds words instead of keys. Write a word in each row and set the milliseconds under it; **+ Add word** adds a row, up to 20. Each word is typed and then waits its own interval.
+
+- **write my word after the other one is complete** runs the words one after another instead of together. It is disabled while only one word exists, and each later word's time must be greater than the previous one's.
+- **Repeat** sends the words again when the run finishes.
+
+### Auto Clicker
+
+Choose left or right click and type an interval in milliseconds.
+
+### Combo
+
+A combo is a list of steps, each one a **Key**, a **Click** or a **Text** action. **+ Add step** appends a step, and the ▲ / ▼ buttons reorder them.
+
+- **In order** runs the steps one after another.
+- **At the same time** runs every step together.
+- **Repeat** loops the whole combo.
+
+There is one shared configurable toggle shortcut, initially **P**. Click its button to change it; Escape cancels assignment. No keyboard action or mouse button is preselected. Use the same shortcut or Stop to end a run. Starting with the on-screen button includes a three-second countdown. Changing tabs, clicking Back or closing the app stops automation. Mouse actions stop when the pointer enters the app.
 
 All modes stop on Alt or Windows, switching the foreground window, moving the pointer to another display, display reconfiguration, session lock or suspend. Starting is blocked while Alt or Windows is held. The target window is captured when the countdown ends, so switch to the intended window before that. Window/display checks run every 100 ms, with an additional check before each normal repeated input.
 
 After an Alt/Windows or foreground-window interruption, the app shows a blurred in-window notice: "U changed ur app press again your shortcut button to continue", with a smaller "click to dismiss" underneath. Clicking the notice or pressing Escape dismisses it without starting any automation. The shared toggle shortcut can resume after modifiers are released and the previous run has released its inputs. The notice never opens a topmost window or brings the app over another program.
 
-Intervals accept positive whole milliseconds. Actual timing depends on Windows and the target application; a 1 ms target does not guarantee 1000 clicks per second. Standard Windows SendInput is used. Some games block simulated input; if the target runs as administrator, the app may need the same permission level.
+Intervals accept positive whole milliseconds. Actual timing depends on Windows and the target application; a 1 ms target does not guarantee 1000 actions per second. Standard Windows SendInput is used. Some games block simulated input; if the target runs as administrator, the app may need the same permission level.
 
 ## Build
 
@@ -27,7 +48,7 @@ Intervals accept positive whole milliseconds. Actual timing depends on Windows a
 .\build.ps1
 ```
 
-The built-in .NET Framework compiler builds `src/*.cs` into `bin/Lifium.exe` and embeds both PNG guides, the owner-selected multi-size icon and an `asInvoker` manifest. It does not request elevation automatically. No app execution or tests are part of the build script.
+The built-in .NET Framework compiler builds `src/*.cs` into `bin/Lifium.exe` and embeds the owner-selected multi-size icon and an `asInvoker` manifest. It does not request elevation automatically. No app execution or tests are part of the build script.
 
 To also update the repository download and checksum:
 
@@ -37,7 +58,7 @@ To also update the repository download and checksum:
 
 ## Windows publisher identity and security warnings
 
-The current release is **unsigned**. The Company field in file properties is metadata, not proof of a verified publisher. The new icon and normal-user manifest do not remove SmartScreen or Smart App Control reputation warnings, and those warnings alone are not a malware verdict.
+The current release is **unsigned**. The Company field in file properties is metadata, not proof of a verified publisher. The icon and normal-user manifest do not remove SmartScreen or Smart App Control reputation warnings, and those warnings alone are not a malware verdict.
 
 When you have a trusted code-signing certificate with its private key installed in your own Windows certificate store, you can sign the final binary and verify its timestamp before publishing:
 
@@ -53,8 +74,10 @@ Official references: [SmartScreen reputation](https://learn.microsoft.com/window
 
 ## Privacy
 
-No telemetry, key logs, background requests or personal information in the source. Only the Trello category opens an external URL, on click. Preferences are stored locally under the Lifium application-data folder. Local preferences and compiled output are ignored by Git.
+No telemetry, key logs, background requests or personal information in the source. Preferences are stored locally as plain text in `%LOCALAPPDATA%\Lifium\settings.txt`; the app makes no network requests at all. Local preferences and compiled output are ignored by Git.
+
+Settings written by older Gakuran builds are not read. The previous file is kept as `%LOCALAPPDATA%\Lifium\settings.backup.txt` and the current format is `Lifium.Settings.5`.
 
 ## License
 
-Source code: [MIT](LICENSE). Supplied guide images retain their original ownership; see [assets/NOTICE.md](assets/NOTICE.md).
+Source code: [MIT](LICENSE).
