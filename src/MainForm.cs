@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -12,11 +13,9 @@ using Microsoft.Win32;
 
 namespace Lifium
 {
-    internal sealed class MainForm : Form
+    internal sealed class MainForm : Form, IBackdropHost
     {
         private const int MaxSlots = 20;
-        private const int RowHeight = 56;
-        private const int StepRowHeight = 58;
 
         private sealed class KeySlot { internal KeySpec Key; internal decimal Interval; }
         private sealed class WordSlot { internal string Text; internal decimal Delay; }
@@ -24,19 +23,19 @@ namespace Lifium
 
         private sealed class KeyRow
         {
-            internal KeySlot Slot; internal int Position; internal Panel Host;
-            internal Label Index; internal DarkButton KeyButton; internal MillisecondBox Ms; internal Label MsLabel; internal DarkButton Remove;
+            internal KeySlot Slot; internal int Position; internal GlassRow Host;
+            internal Label Index; internal DarkButton KeyButton; internal MsPill Ms; internal DarkButton Remove;
         }
         private sealed class WordRow
         {
-            internal WordSlot Slot; internal int Position; internal Panel Host;
-            internal Label Index; internal TextBox Input; internal MillisecondBox Ms; internal Label MsLabel; internal DarkButton Remove;
+            internal WordSlot Slot; internal int Position; internal GlassRow Host;
+            internal Label Index; internal GlassField Input; internal MsPill Ms; internal DarkButton Remove;
         }
         private sealed class StepRow
         {
-            internal StepSlot Slot; internal int Position; internal Panel Host;
+            internal StepSlot Slot; internal int Position; internal GlassRow Host;
             internal Label Index; internal DarkButton KindButton, KeyButton, ClickButton;
-            internal TextBox Input; internal MillisecondBox Ms; internal Label MsLabel;
+            internal GlassField Input; internal MsPill Ms;
             internal DarkButton Up, Down, Remove;
         }
 
@@ -48,21 +47,25 @@ namespace Lifium
         private readonly List<StepRow> stepRows = new List<StepRow>();
 
         private readonly Runner runner;
-        private readonly PageHost tabs = new PageHost();
         private readonly ContextPauseOverlay contextPause = new ContextPauseOverlay();
-        private readonly Panel keyboardPage = new Panel(), mousePage = new Panel(), comboPage = new Panel();
-        private Panel keysHost, textHost, stepsHost;
-        private readonly DarkButton keysMode = new DarkButton(), textMode = new DarkButton();
+
+        // ── Glass chrome ───────────────────────────────────────────────────
+        private readonly GlassCard header = new GlassCard(), content = new GlassCard(), footer = new GlassCard();
+        private readonly TextLine logo = new TextLine(), subtitle = new TextLine(), footerCaption = new TextLine();
+        private readonly Segmented tabs = new Segmented(), subTabs = new Segmented(), langTabs = new Segmented();
+        private readonly GlassList keysList = new GlassList(), textList = new GlassList(), stepsList = new GlassList();
         private readonly DarkButton perKeyToggle = new DarkButton(), chainToggle = new DarkButton();
-        private readonly DarkButton textRepeatButton = new DarkButton(), comboRepeatButton = new DarkButton();
-        private readonly DarkButton comboOrderButton = new DarkButton(), comboParallelButton = new DarkButton();
-        private readonly DarkButton addKeyButton = new DarkButton(), addWordButton = new DarkButton(), addStepButton = new DarkButton();
+        private readonly DarkButton textRepeat = new DarkButton();
+        private readonly DarkButton addKey = new DarkButton(), addWord = new DarkButton(), addStep = new DarkButton();
         private readonly DarkButton toggleKeyButton = new DarkButton(), startButton = new DarkButton();
-        private readonly DarkButton languageTr = new DarkButton(), languageEn = new DarkButton();
-        private readonly MillisecondBox sharedInterval = new MillisecondBox(), mouseInterval = new MillisecondBox();
         private readonly DarkButton mouseButton = new DarkButton();
-        private readonly Label status = new Label();
-        private Label titleLabel, subtitle, sharedIntervalLabel, sharedIntervalMs, mouseButtonLabel, mouseIntervalLabel, toggleLabel;
+        private readonly DarkButton minimize = new DarkButton(), close = new DarkButton();
+        private readonly MsPill sharedInterval = new MsPill(), mouseInterval = new MsPill();
+        private readonly StatusLine status = new StatusLine();
+        private Label sharedLabel, mouseButtonLabel, mouseIntervalLabel, mouseHint, comboCaption;
+
+        private Bitmap backdrop;
+        private static Bitmap noise;
 
         private readonly System.Windows.Forms.Timer countdown = new System.Windows.Forms.Timer(), guard = new System.Windows.Forms.Timer();
         private readonly HashSet<int> physicalDown = new HashSet<int>(), swallowed = new HashSet<int>();
@@ -72,8 +75,8 @@ namespace Lifium
 
         private KeySpec toggleKey = KeySpec.FromVk(0x50);
         private Binding mouse;
-        private bool perKeyTiming = true, chainWords = true, textRepeatOn, comboRepeatOn = true;
-        private int keyboardMode, comboMode;
+        private bool perKeyTiming = true, chainWords = true, textRepeatOn;
+        private int keyboardMode;
         private bool languageTurkish;
         private List<MacroAction> actions = new List<MacroAction>();
         private bool concurrent, repeat, activeMouse;
@@ -83,20 +86,24 @@ namespace Lifium
         private IntPtr targetWindow;
         private string targetDisplay;
         private readonly string configPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lifium", "settings.txt");
-        private static readonly Color Accent = Color.FromArgb(43, 43, 48), Muted = Color.FromArgb(148, 148, 158);
 
         internal MainForm()
         {
+            using (var screen = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = screen.DpiX / 96f;
+
             SuspendLayout();
             Text = "LIFIUM";
-            ClientSize = new Size(720, 636);
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Segoe UI", 10);
-            BackColor = Color.FromArgb(18, 18, 20);
-            ForeColor = Color.White;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowIcon = true;
+            DoubleBuffered = true;
+            Font = Theme.Body;
+            ForeColor = Theme.Ink;
+            BackColor = Theme.Base;
             AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(Theme.S(760), Theme.S(748));
             using (Stream iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Lifium.AppIcon"))
             {
                 if (iconStream != null)
@@ -106,14 +113,10 @@ namespace Lifium
                 }
             }
 
-            BuildHeader();
-            tabs.SetBounds(28, 92, 664, 392);
-            tabs.TabPages.AddRange(new[] { keyboardPage, mousePage, comboPage });
-            tabs.Initialize();
-            Controls.Add(tabs);
-            BuildKeyboardPage();
-            BuildMousePage();
-            BuildComboPage();
+            BuildChrome();
+            BuildContent();
+            BuildFooter();
+
             runner = new Runner(
                 delegate(string text) { Post(delegate { if (running) { phaseText = text; RefreshView(); } }); },
                 delegate(Exception error) { Post(delegate { runError = error.Message; }); },
@@ -131,18 +134,15 @@ namespace Lifium
             {
                 if (!ready || syncing) return;
                 capture = 0;
-                Stop(); Save();
+                Stop(); Save(); RefreshView();
             };
-            BuildFooter();
 
             LoadSettings();
             ready = true;
             RebuildRows();
-            ApplyTheme(this);
-            titleLabel.ForeColor = Color.White;
-            subtitle.ForeColor = Muted;
             ApplyTexts();
             RefreshView();
+            BuildBackdrop();
 
             countdown.Interval = 1000;
             countdown.Tick += delegate { --seconds; if (seconds <= 0) { countdown.Stop(); pending = false; StartPrepared(); } else RefreshView(); };
@@ -156,176 +156,521 @@ namespace Lifium
             SystemEvents.SessionSwitch += SessionSwitch;
             SystemEvents.PowerModeChanged += PowerModeChanged;
             SystemEvents.DisplaySettingsChanging += DisplaySettingsChanging;
-            // Scale the completed hierarchy once, rather than scaling an empty
-            // form and adding unscaled controls afterwards.
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(true);
         }
 
-        private void BuildHeader()
-        {
-            SetupButton(this, languageTr, 28, 16, 58, 28);
-            SetupButton(this, languageEn, 90, 16, 58, 28);
-            languageTr.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            languageEn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            languageTr.Text = "TR"; languageEn.Text = "EN";
-            languageTr.AccessibleName = "Türkçe"; languageEn.AccessibleName = "English";
-            languageTr.Click += delegate { SetLanguage(true); };
-            languageEn.Click += delegate { SetLanguage(false); };
+        // ── Layout ─────────────────────────────────────────────────────────
 
-            titleLabel = LabelAt(this, "LIFIUM", 164, 4, 480, 46);
-            titleLabel.Font = new Font("Segoe UI", 22, FontStyle.Bold);
-            subtitle = LabelAt(this, "", 166, 50, 540, 22);
-            subtitle.Font = new Font("Segoe UI", 9);
+        private void BuildChrome()
+        {
+            Controls.Add(header);
+            Controls.Add(tabs);
+            Controls.Add(content);
+            Controls.Add(footer);
+
+            int pad = Theme.Pad;
+            header.SetBounds(pad, Theme.S(16), ClientSize.Width - pad * 2, Theme.S(112));
+            tabs.SetBounds(pad, header.Bottom + Theme.S(16), header.Width, Theme.S(48));
+            content.SetBounds(pad, tabs.Bottom + Theme.S(16), header.Width, Theme.S(380));
+            footer.SetBounds(pad, content.Bottom + Theme.S(12), header.Width, Theme.S(132));
+
+            logo.Text = "LIFIUM";
+            logo.Font = Theme.Display;
+            logo.Tracking = Theme.S(4);
+            logo.ForeColor = Theme.Ink;
+            logo.SetBounds(Theme.S(20), Theme.S(18), Theme.S(360), Theme.S(40));
+            header.Controls.Add(logo);
+
+            subtitle.Font = Theme.Micro;
+            subtitle.Tracking = Theme.S(2);
+            subtitle.ForeColor = Theme.InkDim;
+            subtitle.SetBounds(Theme.S(22), Theme.S(64), Theme.S(430), Theme.S(20));
+            header.Controls.Add(subtitle);
+
+            langTabs.Compact = true;
+            langTabs.SetLabels("TR", "EN");
+            langTabs.SetBounds(header.Width - Theme.S(20) - Theme.S(104), Theme.S(62), Theme.S(104), Theme.S(30));
+            langTabs.SelectedIndexChanged += delegate { SetLanguage(langTabs.SelectedIndex == 0); };
+            header.Controls.Add(langTabs);
+
+            minimize.Kind = ButtonKind.Ghost;
+            minimize.Glyph = Glyph.Minus;
+            minimize.Compact = true;
+            minimize.AccessibleName = "Minimize";
+            minimize.SetBounds(header.Width - Theme.S(20) - Theme.S(64), Theme.S(20), Theme.S(28), Theme.S(28));
+            minimize.Click += delegate { WindowState = FormWindowState.Minimized; };
+            header.Controls.Add(minimize);
+
+            close.Kind = ButtonKind.Ghost;
+            close.Glyph = Glyph.Close;
+            close.Compact = true;
+            close.AccessibleName = "Close";
+            close.SetBounds(header.Width - Theme.S(20) - Theme.S(28), Theme.S(20), Theme.S(28), Theme.S(28));
+            close.Click += delegate { Close(); };
+            header.Controls.Add(close);
+
+            header.MouseDown += DragWindow;
+            logo.MouseDown += DragWindow;
+            subtitle.MouseDown += DragWindow;
+
+            tabs.SetLabels("Keyboard", "Auto Clicker", "Combo");
+        }
+
+        private void BuildContent()
+        {
+            int inner = Theme.CardPad;
+            int width = content.Width - inner * 2;
+            int small = Theme.S(34);
+
+            subTabs.SetLabels("Keys", "Text");
+            subTabs.SetBounds(inner, inner, Theme.S(176), small);
+            subTabs.SelectedIndexChanged += delegate
+            {
+                if (!ready || syncing) return;
+                SetKeyboardMode(subTabs.SelectedIndex);
+            };
+            content.Controls.Add(subTabs);
+
+            textRepeat.Kind = ButtonKind.Glass;
+            textRepeat.ShowCheck = true;
+            textRepeat.SetBounds(inner + width - Theme.S(112), inner, Theme.S(112), small);
+            textRepeat.Click += delegate { if (Busy) return; textRepeatOn = !textRepeatOn; Save(); RefreshView(); };
+            content.Controls.Add(textRepeat);
+
+            perKeyToggle.Kind = ButtonKind.Glass;
+            perKeyToggle.ShowCheck = true;
+            perKeyToggle.SetBounds(inner, Theme.S(62), Theme.S(430), Theme.S(40));
+            perKeyToggle.Click += delegate { if (Busy) return; perKeyTiming = !perKeyTiming; Save(); RefreshView(); };
+            content.Controls.Add(perKeyToggle);
+
+            sharedLabel = MicroLabel(content, "", inner + Theme.S(430) + Theme.S(16), Theme.S(62), Theme.S(110), Theme.S(40));
+            sharedInterval.SetBounds(sharedLabel.Right + Theme.S(8), Theme.S(64), Theme.S(104), Theme.S(36));
+            sharedInterval.ValueChanged += delegate { if (ready && !building) Save(); };
+            content.Controls.Add(sharedInterval);
+
+            chainToggle.Kind = ButtonKind.Glass;
+            chainToggle.ShowCheck = true;
+            chainToggle.SetBounds(inner, Theme.S(62), Theme.S(560), Theme.S(40));
+            chainToggle.Click += delegate { if (Busy) return; chainWords = !chainWords; Save(); RefreshView(); };
+            content.Controls.Add(chainToggle);
+
+            keysList.SetBounds(inner, Theme.S(112), width, Theme.S(252));
+            content.Controls.Add(keysList);
+            textList.SetBounds(inner, Theme.S(112), width, Theme.S(252));
+            content.Controls.Add(textList);
+            stepsList.SetBounds(inner, Theme.S(46), width, Theme.S(318));
+            content.Controls.Add(stepsList);
+
+            addKey.Kind = ButtonKind.Dashed;
+            addKey.Click += delegate { AddKey(); };
+            keysList.Content.Controls.Add(addKey);
+
+            addWord.Kind = ButtonKind.Dashed;
+            addWord.Click += delegate { AddWord(); };
+            textList.Content.Controls.Add(addWord);
+
+            addStep.Kind = ButtonKind.Dashed;
+            addStep.Click += delegate { AddStep(); };
+            stepsList.Content.Controls.Add(addStep);
+
+            comboCaption = MicroLabel(content, "", inner, Theme.S(16), width, Theme.S(20));
+
+            mouseButtonLabel = MicroLabel(content, "", inner, Theme.S(92), width, Theme.S(18));
+            mouseButton.Kind = ButtonKind.Glass;
+            mouseButton.SetBounds(inner, Theme.S(116), width, Theme.S(56));
+            mouseButton.Click += delegate { CycleMouse(); };
+            content.Controls.Add(mouseButton);
+
+            mouseIntervalLabel = MicroLabel(content, "", inner, Theme.S(196), width, Theme.S(18));
+            mouseInterval.SetBounds(inner, Theme.S(220), Theme.S(128), Theme.S(40));
+            mouseInterval.ValueChanged += delegate { if (ready && !building) Save(); };
+            content.Controls.Add(mouseInterval);
+
+            mouseHint = new Label
+            {
+                AutoSize = false,
+                BackColor = Color.Transparent,
+                ForeColor = Theme.InkDim,
+                Font = Theme.Body,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            mouseHint.SetBounds(inner, Theme.S(280), width, Theme.S(24));
+            content.Controls.Add(mouseHint);
         }
 
         private void BuildFooter()
         {
-            toggleLabel = LabelAt(this, "", 30, 496, 300, 20);
-            SetupButton(this, toggleKeyButton, 30, 520, 300, 44);
+            footerCaption.Font = Theme.Micro;
+            footerCaption.Tracking = Theme.S(2);
+            footerCaption.ForeColor = Theme.InkDim;
+            footerCaption.SetBounds(Theme.S(16), Theme.S(12), Theme.S(400), Theme.S(18));
+            footer.Controls.Add(footerCaption);
+
+            toggleKeyButton.Kind = ButtonKind.Glass;
+            toggleKeyButton.SetBounds(Theme.S(16), Theme.S(34), Theme.S(320), Theme.S(48));
             toggleKeyButton.Click += delegate { BeginCapture(1); };
-            SetupButton(this, startButton, 352, 520, 340, 44);
-            ((DarkButton)startButton).Primary = true;
-            startButton.Font = new Font("Segoe UI", 11, FontStyle.Bold);
+            footer.Controls.Add(toggleKeyButton);
+
+            startButton.Kind = ButtonKind.Primary;
+            startButton.Font = Theme.BodyStrong;
+            int startX = Theme.S(16) + Theme.S(320) + Theme.S(24);
+            startButton.SetBounds(startX, Theme.S(34), footer.Width - Theme.S(16) - startX, Theme.S(48));
             startButton.Click += delegate { Toggle(true); };
-            status.SetBounds(30, 574, 660, 48);
-            status.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            status.AutoEllipsis = false;
-            Controls.Add(status);
+            footer.Controls.Add(startButton);
+
+            status.SetBounds(Theme.S(16), Theme.S(92), footer.Width - Theme.S(32), Theme.S(26));
+            footer.Controls.Add(status);
         }
 
-        private Panel ScrollHost(Control parent)
+        private static Label MicroLabel(Control parent, string text, int x, int y, int width, int height)
         {
-            var host = new Panel { AutoScroll = true, BackColor = Color.FromArgb(24, 24, 27) };
-            host.SetBounds(0, 64, 664, 270);
-            host.HandleCreated += delegate { try { SetWindowTheme(host.Handle, "DarkMode_Explorer", null); } catch { } };
-            parent.Controls.Add(host);
-            return host;
+            var label = new Label
+            {
+                Text = text,
+                AutoSize = false,
+                BackColor = Color.Transparent,
+                ForeColor = Theme.InkMuted,
+                Font = Theme.Micro,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            label.SetBounds(x, y, width, height);
+            parent.Controls.Add(label);
+            return label;
         }
 
-        private void BuildKeyboardPage()
+        private void DragWindow(object sender, MouseEventArgs e)
         {
-            keyboardPage.BackColor = Color.FromArgb(24, 24, 27);
-            SetupButton(keyboardPage, keysMode, 24, 16, 150, 38);
-            SetupButton(keyboardPage, textMode, 180, 16, 150, 38);
-            keysMode.Font = new Font("Segoe UI", 9.5f);
-            textMode.Font = new Font("Segoe UI", 9.5f);
-            keysMode.Click += delegate { SetKeyboardMode(0); };
-            textMode.Click += delegate { SetKeyboardMode(1); };
-
-            keysHost = ScrollHost(keyboardPage);
-            SetupButton(keysHost, perKeyToggle, 24, 0, 500, 40);
-            perKeyToggle.Font = new Font("Segoe UI", 9f);
-            perKeyToggle.Click += delegate { if (Busy) return; perKeyTiming = !perKeyTiming; Save(); RefreshView(); };
-            sharedIntervalLabel = LabelAt(keysHost, "", 24, 52, 260, 28);
-            sharedIntervalMs = SetupInterval(keysHost, sharedInterval, 300, 46, 140);
-            sharedInterval.ValueChanged += delegate { if (ready && !building) Save(); };
-            SetupButton(keysHost, addKeyButton, 24, 96, 554, 44);
-            addKeyButton.Click += delegate { AddKey(); };
-
-            textHost = ScrollHost(keyboardPage);
-            textHost.Visible = false;
-            SetupButton(textHost, chainToggle, 24, 0, 430, 40);
-            chainToggle.Font = new Font("Segoe UI", 9f);
-            chainToggle.Click += delegate { if (Busy) return; chainWords = !chainWords; Save(); RefreshView(); };
-            SetupButton(textHost, textRepeatButton, 466, 0, 140, 40);
-            textRepeatButton.Font = new Font("Segoe UI", 9f);
-            textRepeatButton.Click += delegate { if (Busy) return; textRepeatOn = !textRepeatOn; Save(); RefreshView(); };
-            SetupButton(textHost, addWordButton, 24, 52, 554, 44);
-            addWordButton.Click += delegate { AddWord(); };
+            if (e.Button != MouseButtons.Left) return;
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
         }
 
-        private void BuildMousePage()
+        // ── Backdrop ───────────────────────────────────────────────────────
+
+        Bitmap IBackdropHost.BackdropImage { get { return backdrop; } }
+
+        private void BuildBackdrop()
         {
-            mousePage.BackColor = Color.FromArgb(24, 24, 27);
-            mouseButtonLabel = LabelAt(mousePage, "", 24, 24, 576, 24);
-            SetupButton(mousePage, mouseButton, 24, 62, 576, 44);
-            mouseButton.Font = new Font("Segoe UI", 10);
-            mouseButton.Click += delegate { CycleMouse(); };
-            mouseIntervalLabel = LabelAt(mousePage, "", 24, 161, 250, 28);
-            SetupInterval(mousePage, mouseInterval, 330, 156, 194);
-            mouseInterval.ValueChanged += delegate { if (ready && !building) Save(); };
+            int width = Math.Max(1, ClientSize.Width);
+            int height = Math.Max(1, ClientSize.Height);
+            if (backdrop != null && backdrop.Width == width && backdrop.Height == height) return;
+            if (backdrop != null) backdrop.Dispose();
+
+            var bitmap = new Bitmap(width, height);
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var fill = new LinearGradientBrush(
+                    new Rectangle(0, 0, width, height + 1),
+                    Color.FromArgb(10, 10, 12), Color.FromArgb(4, 4, 5), 90f))
+                    g.FillRectangle(fill, 0, 0, width, height);
+
+                Orb(g, Theme.S(150), Theme.S(24), Theme.S(300), 28);
+                Orb(g, Theme.S(730), Theme.S(340), Theme.S(360), 16);
+                Orb(g, Theme.S(40), Theme.S(700), Theme.S(300), 15);
+                Orb(g, Theme.S(560), Theme.S(770), Theme.S(240), 10);
+
+                if (noise == null) noise = BuildNoise();
+                using (var grain = new TextureBrush(noise))
+                    g.FillRectangle(grain, 0, 0, width, height);
+            }
+            backdrop = bitmap;
+            Invalidate(true);
         }
 
-        private void CycleMouse()
+        private static void Orb(Graphics g, int cx, int cy, int radius, int alpha)
         {
-            if (Busy) return;
-            capture = 0; Stop();
-            if (mouse == null) mouse = new Binding(BindingKind.LeftMouse);
-            else if (mouse.Kind == BindingKind.LeftMouse) mouse = new Binding(BindingKind.RightMouse);
-            else mouse = null;
-            Save(); RefreshView();
+            using (var path = new GraphicsPath())
+            {
+                path.AddEllipse(cx - radius, cy - radius, radius * 2, radius * 2);
+                using (var brush = new PathGradientBrush(path))
+                {
+                    brush.CenterColor = Color.FromArgb(alpha, 255, 255, 255);
+                    brush.SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) };
+                    brush.FocusScales = new PointF(0.08f, 0.08f);
+                    g.FillPath(brush, path);
+                }
+            }
         }
 
-        private void BuildComboPage()
+        private static Bitmap BuildNoise()
         {
-            comboPage.BackColor = Color.FromArgb(24, 24, 27);
-            SetupButton(comboPage, comboOrderButton, 24, 16, 160, 38);
-            SetupButton(comboPage, comboParallelButton, 190, 16, 200, 38);
-            SetupButton(comboPage, comboRepeatButton, 410, 16, 150, 38);
-            comboOrderButton.Font = new Font("Segoe UI", 9f);
-            comboParallelButton.Font = new Font("Segoe UI", 9f);
-            comboRepeatButton.Font = new Font("Segoe UI", 9f);
-            comboOrderButton.Click += delegate { SetComboMode(0); };
-            comboParallelButton.Click += delegate { SetComboMode(1); };
-            comboRepeatButton.Click += delegate { if (Busy) return; comboRepeatOn = !comboRepeatOn; Save(); RefreshView(); };
-            stepsHost = ScrollHost(comboPage);
-            SetupButton(stepsHost, addStepButton, 24, 0, 554, 44);
-            addStepButton.Click += delegate { AddStep(); };
+            var tile = new Bitmap(128, 128);
+            var random = new Random(7);
+            using (var g = Graphics.FromImage(tile))
+            {
+                g.Clear(Color.Transparent);
+                for (int i = 0; i < 1100; i++)
+                {
+                    int x = random.Next(128), y = random.Next(128), alpha = random.Next(3, 9);
+                    using (var brush = new SolidBrush(Color.FromArgb(alpha, 255, 255, 255)))
+                        g.FillRectangle(brush, x, y, 1, 1);
+                }
+            }
+            return tile;
         }
 
-        private void SetKeyboardMode(int mode)
+        protected override void OnPaintBackground(PaintEventArgs e)
         {
-            if (Busy) return;
-            keyboardMode = mode; Save(); RefreshView();
+            if (backdrop != null) e.Graphics.DrawImageUnscaled(backdrop, 0, 0);
+            else e.Graphics.Clear(Theme.Base);
         }
 
-        private void SetComboMode(int mode)
+        protected override void OnPaint(PaintEventArgs e)
         {
-            if (Busy) return;
-            comboMode = mode; Save(); RefreshView();
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+            using (var path = Draw.Round(rect, Theme.S(18)))
+            using (var pen = new Pen(Color.FromArgb(46, 255, 255, 255), 1f))
+                e.Graphics.DrawPath(pen, path);
         }
 
-        private void AddKey()
+        protected override CreateParams CreateParams
         {
-            if (Busy || keys.Count >= MaxSlots) return;
-            decimal interval = keys.Count == 0 ? sharedInterval.Value : keys[keys.Count - 1].Interval;
-            keys.Add(new KeySlot { Interval = interval });
-            Save(); Post(RebuildAndRefresh);
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+                return cp;
+            }
         }
 
-        private void AddWord()
+        private void ApplyCorners()
         {
-            if (Busy || words.Count >= MaxSlots) return;
-            decimal delay = words.Count == 0 ? 100 : words[words.Count - 1].Delay + 100;
-            words.Add(new WordSlot { Text = "", Delay = delay });
-            if (words.Count > 1) chainWords = true;
-            Save(); Post(RebuildAndRefresh);
+            if (!IsHandleCreated) return;
+            int preference = 2;
+            try { DwmSetWindowAttribute(Handle, 33, ref preference, 4); } catch { }
+            try
+            {
+                using (var path = Draw.Round(ClientRectangle, Theme.S(18)))
+                    Region = new Region(path);
+            }
+            catch (ArgumentException) { }
         }
 
-        private void AddStep()
+        // ── Rows ───────────────────────────────────────────────────────────
+
+        private static Label RowIndex(GlassRow row, int height)
         {
-            if (Busy || steps.Count >= MaxSlots) return;
-            steps.Add(new StepSlot { Kind = 0, Interval = 100 });
-            Save(); Post(RebuildAndRefresh);
+            var label = new Label
+            {
+                AutoSize = false,
+                BackColor = Color.Transparent,
+                ForeColor = Theme.InkDim,
+                Font = Theme.MonoSmall,
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            label.SetBounds(Theme.S(10), 0, Theme.S(24), height);
+            row.Controls.Add(label);
+            return label;
         }
 
-        private void RebuildAndRefresh()
+        private static DarkButton RowRemove(GlassRow row, int x, int y, int size, string name)
         {
-            RebuildRows();
-            RefreshView();
+            var button = new DarkButton { Kind = ButtonKind.Ghost, Glyph = Glyph.Close, Compact = true, Dim = 0.35f };
+            button.AccessibleName = name;
+            button.SetBounds(x, y, size, size);
+            row.Controls.Add(button);
+            return button;
         }
 
-        private void MoveStep(int index, int delta)
+        private static void WireRow(GlassRow row, DarkButton remove)
         {
-            if (Busy) return;
-            int target = index + delta;
-            if (target < 0 || target >= steps.Count) return;
-            StepSlot slot = steps[index];
-            steps.RemoveAt(index);
-            steps.Insert(target, slot);
-            Save(); Post(RebuildAndRefresh);
+            row.Watch(row);
+            row.HoverChanged += delegate { remove.Dim = row.Hovered ? 1f : 0.35f; };
+        }
+
+        private void BuildKeyRows()
+        {
+            int width = keysList.RowWidth;
+            int height = Theme.RowHeight;
+            int step = height + Theme.RowGap;
+            int removeX = width - Theme.S(40);
+            int msX = removeX - Theme.S(8) - Theme.S(96);
+            int fieldWidth = msX - Theme.S(8) - Theme.S(44);
+
+            for (int i = 0; i < keys.Count; i++)
+            {
+                KeySlot slot = keys[i];
+                int position = i;
+                var row = new GlassRow();
+                row.SetBounds(0, i * step, width, height);
+                keysList.Content.Controls.Add(row);
+
+                var item = new KeyRow { Slot = slot, Position = position, Host = row };
+                keyRows.Add(item);
+
+                item.Index = RowIndex(row, height);
+                item.KeyButton = new DarkButton { Kind = ButtonKind.Glass };
+                item.KeyButton.SetBounds(Theme.S(44), Theme.S(4), fieldWidth, Theme.S(40));
+                item.KeyButton.Click += delegate { BeginCapture(1000 + position); };
+                row.Controls.Add(item.KeyButton);
+
+                item.Ms = new MsPill();
+                item.Ms.SetBounds(msX, Theme.S(6), Theme.S(96), Theme.S(36));
+                item.Ms.Value = slot.Interval;
+                item.Ms.ValueChanged += delegate { slot.Interval = item.Ms.Value; Save(); };
+                row.Controls.Add(item.Ms);
+
+                item.Remove = RowRemove(row, removeX, Theme.S(8), Theme.S(32), "Remove key");
+                item.Remove.Click += delegate
+                {
+                    if (Busy) return;
+                    capture = 0;
+                    keys.Remove(slot);
+                    if (keys.Count == 0) keys.Add(new KeySlot { Interval = sharedInterval.Value });
+                    Save(); Post(delegate { RebuildAndRefresh(keysList, -1); });
+                };
+                WireRow(row, item.Remove);
+            }
+
+            addKey.SetBounds(0, keys.Count * step, width, Theme.S(44));
+            addKey.Enabled = keys.Count < MaxSlots;
+            addKey.BringToFront();
+        }
+
+        private void BuildWordRows()
+        {
+            int width = textList.RowWidth;
+            int height = Theme.RowHeight;
+            int step = height + Theme.RowGap;
+            int removeX = width - Theme.S(40);
+            int msX = removeX - Theme.S(8) - Theme.S(96);
+            int fieldWidth = msX - Theme.S(8) - Theme.S(44);
+
+            for (int i = 0; i < words.Count; i++)
+            {
+                WordSlot slot = words[i];
+                int position = i;
+                var row = new GlassRow();
+                row.SetBounds(0, i * step, width, height);
+                textList.Content.Controls.Add(row);
+
+                var item = new WordRow { Slot = slot, Position = position, Host = row };
+                wordRows.Add(item);
+
+                item.Index = RowIndex(row, height);
+                item.Input = new GlassField();
+                item.Input.SetBounds(Theme.S(44), Theme.S(4), fieldWidth, Theme.S(40));
+                item.Input.Cue = L.T("Write your word", "Kelimeni yaz");
+                item.Input.Text = slot.Text ?? "";
+                item.Input.TextChanged += delegate { slot.Text = item.Input.Text; Save(); };
+                row.Controls.Add(item.Input);
+
+                item.Ms = new MsPill();
+                item.Ms.SetBounds(msX, Theme.S(6), Theme.S(96), Theme.S(36));
+                item.Ms.Value = slot.Delay;
+                item.Ms.ValueChanged += delegate { slot.Delay = item.Ms.Value; Save(); };
+                row.Controls.Add(item.Ms);
+
+                item.Remove = RowRemove(row, removeX, Theme.S(8), Theme.S(32), "Remove word");
+                item.Remove.Click += delegate
+                {
+                    if (Busy) return;
+                    capture = 0;
+                    words.Remove(slot);
+                    if (words.Count == 0) words.Add(new WordSlot { Text = "", Delay = 100 });
+                    Save(); Post(delegate { RebuildAndRefresh(textList, -1); });
+                };
+                WireRow(row, item.Remove);
+            }
+
+            addWord.SetBounds(0, words.Count * step, width, Theme.S(44));
+            addWord.Enabled = words.Count < MaxSlots;
+            addWord.BringToFront();
+        }
+
+        private void BuildStepRows()
+        {
+            int width = stepsList.RowWidth;
+            int height = Theme.RowHeight;
+            int step = height + Theme.RowGap;
+            int removeX = width - Theme.S(40);
+            int arrowX = removeX - Theme.S(8) - Theme.S(26);
+            int msX = arrowX - Theme.S(8) - Theme.S(92);
+            int fieldWidth = msX - Theme.S(8) - Theme.S(112);
+
+            for (int i = 0; i < steps.Count; i++)
+            {
+                StepSlot slot = steps[i];
+                int position = i;
+                var row = new GlassRow();
+                row.SetBounds(0, i * step, width, height);
+                stepsList.Content.Controls.Add(row);
+
+                var item = new StepRow { Slot = slot, Position = position, Host = row };
+                stepRows.Add(item);
+
+                item.Index = RowIndex(row, height);
+
+                item.KindButton = new DarkButton { Kind = ButtonKind.Glass, Compact = true };
+                item.KindButton.AccessibleName = "Step type";
+                item.KindButton.SetBounds(Theme.S(40), Theme.S(4), Theme.S(64), Theme.S(40));
+                item.KindButton.Click += delegate
+                {
+                    if (Busy) return;
+                    slot.Kind = (slot.Kind + 1) % 3;
+                    Save(); RefreshStepRow(item);
+                };
+                row.Controls.Add(item.KindButton);
+
+                item.KeyButton = new DarkButton { Kind = ButtonKind.Glass };
+                item.KeyButton.SetBounds(Theme.S(112), Theme.S(4), fieldWidth, Theme.S(40));
+                item.KeyButton.Click += delegate { BeginCapture(2000 + position); };
+                row.Controls.Add(item.KeyButton);
+
+                item.ClickButton = new DarkButton { Kind = ButtonKind.Glass };
+                item.ClickButton.SetBounds(Theme.S(112), Theme.S(4), fieldWidth, Theme.S(40));
+                item.ClickButton.Click += delegate
+                {
+                    if (Busy) return;
+                    slot.Right = !slot.Right;
+                    Save(); RefreshStepRow(item);
+                };
+                row.Controls.Add(item.ClickButton);
+
+                item.Input = new GlassField();
+                item.Input.SetBounds(Theme.S(112), Theme.S(4), fieldWidth, Theme.S(40));
+                item.Input.Cue = L.T("Write your word", "Kelimeni yaz");
+                item.Input.Text = slot.Text ?? "";
+                item.Input.TextChanged += delegate { slot.Text = item.Input.Text; Save(); };
+                row.Controls.Add(item.Input);
+
+                item.Ms = new MsPill();
+                item.Ms.SetBounds(msX, Theme.S(6), Theme.S(92), Theme.S(36));
+                item.Ms.Value = slot.Interval;
+                item.Ms.ValueChanged += delegate { slot.Interval = item.Ms.Value; Save(); };
+                row.Controls.Add(item.Ms);
+
+                item.Up = new DarkButton { Kind = ButtonKind.Ghost, Glyph = Glyph.Up, Compact = true, Dim = 0.6f };
+                item.Up.AccessibleName = "Move up";
+                item.Up.SetBounds(arrowX, Theme.S(4), Theme.S(26), Theme.S(20));
+                item.Up.Click += delegate { MoveStep(position, -1); };
+                row.Controls.Add(item.Up);
+
+                item.Down = new DarkButton { Kind = ButtonKind.Ghost, Glyph = Glyph.Down, Compact = true, Dim = 0.6f };
+                item.Down.AccessibleName = "Move down";
+                item.Down.SetBounds(arrowX, Theme.S(24), Theme.S(26), Theme.S(20));
+                item.Down.Click += delegate { MoveStep(position, 1); };
+                row.Controls.Add(item.Down);
+
+                item.Remove = RowRemove(row, removeX, Theme.S(8), Theme.S(32), "Remove step");
+                item.Remove.Click += delegate
+                {
+                    if (Busy) return;
+                    capture = 0;
+                    steps.Remove(slot);
+                    if (steps.Count == 0) steps.Add(new StepSlot { Kind = 0, Interval = 100 });
+                    Save(); Post(delegate { RebuildAndRefresh(stepsList, -1); });
+                };
+
+                WireRow(row, item.Remove);
+                RefreshStepRow(item);
+            }
+
+            addStep.SetBounds(0, steps.Count * step, width, Theme.S(44));
+            addStep.Enabled = steps.Count < MaxSlots;
+            addStep.BringToFront();
         }
 
         private void RebuildRows()
@@ -344,173 +689,79 @@ namespace Lifium
                 BuildStepRows();
             }
             finally { building = false; }
+            keysList.Sync();
+            textList.Sync();
+            stepsList.Sync();
         }
 
-        private void BuildKeyRows()
+        private void RebuildAndRefresh(GlassList list, int animateIndex)
         {
-            for (int i = 0; i < keys.Count; i++)
-            {
-                KeySlot slot = keys[i];
-                int position = i;
-                var row = new KeyRow { Slot = slot, Position = position };
-                var host = new Panel { BackColor = Color.FromArgb(24, 24, 27) };
-                host.SetBounds(24, 96 + i * RowHeight, 600, 48);
-                keysHost.Controls.Add(host);
-                row.Host = host;
-                row.Index = LabelAt(host, "", 0, 12, 32, 24);
-                row.KeyButton = new DarkButton();
-                SetupButton(host, row.KeyButton, 36, 0, 300, 44);
-                row.KeyButton.Click += delegate { BeginCapture(1000 + position); };
-                row.Ms = new MillisecondBox();
-                row.MsLabel = SetupInterval(host, row.Ms, 348, 4, 120);
-                row.Ms.Value = slot.Interval;
-                row.Ms.ValueChanged += delegate { slot.Interval = row.Ms.Value; Save(); };
-                row.Remove = new DarkButton();
-                SetupButton(host, row.Remove, 512, 0, 44, 44);
-                row.Remove.Text = "×";
-                row.Remove.AccessibleName = "Remove key";
-                row.Remove.Click += delegate
-                {
-                    if (Busy) return;
-                    capture = 0;
-                    keys.Remove(slot);
-                    if (keys.Count == 0) keys.Add(new KeySlot { Interval = sharedInterval.Value });
-                    Save(); Post(RebuildAndRefresh);
-                };
-                keyRows.Add(row);
-            }
-            addKeyButton.SetBounds(24, 96 + keys.Count * RowHeight, 554, 44);
-            addKeyButton.Enabled = keys.Count < MaxSlots;
-            addKeyButton.BringToFront();
+            RebuildRows();
+            RefreshView();
+            if (animateIndex < 0) return;
+            list.ScrollToEnd();
+            Control target = null;
+            if (list == keysList && animateIndex < keyRows.Count) target = keyRows[animateIndex].Host;
+            else if (list == textList && animateIndex < wordRows.Count) target = wordRows[animateIndex].Host;
+            else if (list == stepsList && animateIndex < stepRows.Count) target = stepRows[animateIndex].Host;
+            if (target != null) list.AnimateIn(target, target.Top);
         }
 
-        private void BuildWordRows()
+        private void AddKey()
         {
-            for (int i = 0; i < words.Count; i++)
-            {
-                WordSlot slot = words[i];
-                int position = i;
-                var row = new WordRow { Slot = slot, Position = position };
-                var host = new Panel { BackColor = Color.FromArgb(24, 24, 27) };
-                host.SetBounds(24, 52 + i * RowHeight, 600, 48);
-                textHost.Controls.Add(host);
-                row.Host = host;
-                row.Index = LabelAt(host, "", 0, 12, 32, 24);
-                row.Input = new TextBox { MaxLength = 200, BorderStyle = BorderStyle.FixedSingle };
-                row.Input.SetBounds(36, 4, 320, 36);
-                row.Input.Font = new Font("Segoe UI", 10);
-                row.Input.BackColor = Color.FromArgb(31, 31, 35);
-                row.Input.ForeColor = Color.FromArgb(226, 226, 232);
-                host.Controls.Add(row.Input);
-                SetCue(row.Input, L.T("Write your word", "Kelimeni yaz"));
-                row.Input.Text = slot.Text ?? "";
-                row.Input.TextChanged += delegate { slot.Text = row.Input.Text; Save(); };
-                row.Ms = new MillisecondBox();
-                row.MsLabel = SetupInterval(host, row.Ms, 368, 4, 100);
-                row.Ms.Value = slot.Delay;
-                row.Ms.ValueChanged += delegate { slot.Delay = row.Ms.Value; Save(); };
-                row.Remove = new DarkButton();
-                SetupButton(host, row.Remove, 512, 0, 44, 44);
-                row.Remove.Text = "×";
-                row.Remove.AccessibleName = "Remove word";
-                row.Remove.Click += delegate
-                {
-                    if (Busy) return;
-                    capture = 0;
-                    words.Remove(slot);
-                    if (words.Count == 0) words.Add(new WordSlot { Text = "", Delay = 100 });
-                    Save(); Post(RebuildAndRefresh);
-                };
-                wordRows.Add(row);
-            }
-            addWordButton.SetBounds(24, 52 + words.Count * RowHeight, 554, 44);
-            addWordButton.Enabled = words.Count < MaxSlots;
-            addWordButton.BringToFront();
+            if (Busy || keys.Count >= MaxSlots) return;
+            decimal interval = keys.Count == 0 ? sharedInterval.Value : keys[keys.Count - 1].Interval;
+            keys.Add(new KeySlot { Interval = interval });
+            int index = keys.Count - 1;
+            Save(); Post(delegate { RebuildAndRefresh(keysList, index); });
         }
 
-        private void BuildStepRows()
+        private void AddWord()
         {
-            for (int i = 0; i < steps.Count; i++)
-            {
-                StepSlot slot = steps[i];
-                int position = i;
-                var row = new StepRow { Slot = slot, Position = position };
-                var host = new Panel { BackColor = Color.FromArgb(24, 24, 27) };
-                host.SetBounds(24, i * StepRowHeight, 600, 52);
-                stepsHost.Controls.Add(host);
-                row.Host = host;
-                row.Index = LabelAt(host, "", 0, 15, 28, 24);
-
-                row.KindButton = new DarkButton();
-                SetupButton(host, row.KindButton, 32, 4, 110, 36);
-                row.KindButton.Font = new Font("Segoe UI", 9);
-                row.KindButton.AccessibleName = "Step type";
-                row.KindButton.Click += delegate
-                {
-                    if (Busy) return;
-                    slot.Kind = (slot.Kind + 1) % 3;
-                    Save(); RefreshStepRow(row);
-                };
-
-                row.KeyButton = new DarkButton();
-                SetupButton(host, row.KeyButton, 150, 0, 240, 44);
-                row.KeyButton.Click += delegate { BeginCapture(2000 + position); };
-
-                row.ClickButton = new DarkButton();
-                SetupButton(host, row.ClickButton, 150, 4, 150, 36);
-                row.ClickButton.Font = new Font("Segoe UI", 9);
-                row.ClickButton.Click += delegate
-                {
-                    if (Busy) return;
-                    slot.Right = !slot.Right;
-                    Save(); RefreshStepRow(row);
-                };
-
-                row.Input = new TextBox { MaxLength = 200, BorderStyle = BorderStyle.FixedSingle };
-                row.Input.SetBounds(150, 4, 240, 36);
-                row.Input.Font = new Font("Segoe UI", 10);
-                row.Input.BackColor = Color.FromArgb(31, 31, 35);
-                row.Input.ForeColor = Color.FromArgb(226, 226, 232);
-                host.Controls.Add(row.Input);
-                SetCue(row.Input, L.T("Write your word", "Kelimeni yaz"));
-                row.Input.Text = slot.Text ?? "";
-                row.Input.TextChanged += delegate { slot.Text = row.Input.Text; Save(); };
-
-                row.Ms = new MillisecondBox();
-                row.MsLabel = SetupInterval(host, row.Ms, 392, 4, 80);
-                row.Ms.Value = slot.Interval;
-                row.Ms.ValueChanged += delegate { slot.Interval = row.Ms.Value; Save(); };
-
-                row.Up = new DarkButton();
-                SetupButton(host, row.Up, 520, 4, 28, 18);
-                row.Up.Compact = true;
-                row.Up.Font = new Font("Segoe UI", 7, FontStyle.Bold);
-                row.Up.Text = "▲"; row.Up.AccessibleName = "Move up";
-                row.Up.Click += delegate { MoveStep(position, -1); };
-                row.Down = new DarkButton();
-                SetupButton(host, row.Down, 520, 26, 28, 18);
-                row.Down.Compact = true;
-                row.Down.Font = new Font("Segoe UI", 7, FontStyle.Bold);
-                row.Down.Text = "▼"; row.Down.AccessibleName = "Move down";
-                row.Down.Click += delegate { MoveStep(position, 1); };
-                row.Remove = new DarkButton();
-                SetupButton(host, row.Remove, 554, 0, 40, 44);
-                row.Remove.Text = "×"; row.Remove.AccessibleName = "Remove step";
-                row.Remove.Click += delegate
-                {
-                    if (Busy) return;
-                    capture = 0;
-                    steps.Remove(slot);
-                    if (steps.Count == 0) steps.Add(new StepSlot { Kind = 0, Interval = 100 });
-                    Save(); Post(RebuildAndRefresh);
-                };
-                stepRows.Add(row);
-                RefreshStepRow(row);
-            }
-            addStepButton.SetBounds(24, steps.Count * StepRowHeight, 554, 44);
-            addStepButton.Enabled = steps.Count < MaxSlots;
-            addStepButton.BringToFront();
+            if (Busy || words.Count >= MaxSlots) return;
+            decimal delay = words.Count == 0 ? 100 : words[words.Count - 1].Delay + 100;
+            words.Add(new WordSlot { Text = "", Delay = delay });
+            if (words.Count > 1) chainWords = true;
+            int index = words.Count - 1;
+            Save(); Post(delegate { RebuildAndRefresh(textList, index); });
         }
+
+        private void AddStep()
+        {
+            if (Busy || steps.Count >= MaxSlots) return;
+            steps.Add(new StepSlot { Kind = 0, Interval = 100 });
+            int index = steps.Count - 1;
+            Save(); Post(delegate { RebuildAndRefresh(stepsList, index); });
+        }
+
+        private void MoveStep(int index, int delta)
+        {
+            if (Busy) return;
+            int target = index + delta;
+            if (target < 0 || target >= steps.Count) return;
+            StepSlot slot = steps[index];
+            steps.RemoveAt(index);
+            steps.Insert(target, slot);
+            Save(); Post(delegate { RebuildAndRefresh(stepsList, -1); });
+        }
+
+        private void SetKeyboardMode(int mode)
+        {
+            if (Busy) return;
+            keyboardMode = mode; Save(); RefreshView();
+        }
+
+        private void CycleMouse()
+        {
+            if (Busy) return;
+            capture = 0; Stop();
+            if (mouse == null) mouse = new Binding(BindingKind.LeftMouse);
+            else if (mouse.Kind == BindingKind.LeftMouse) mouse = new Binding(BindingKind.RightMouse);
+            else mouse = null;
+            Save(); RefreshView();
+        }
+
+        // ── Texts and state ────────────────────────────────────────────────
 
         private void SetLanguage(bool turkish)
         {
@@ -528,29 +779,25 @@ namespace Lifium
         {
             Text = "LIFIUM";
             subtitle.Text = L.T("KEYBOARD · AUTO CLICKER · COMBO", "KLAVYE · OTOMATİK TIKLAYICI · COMBO");
-            keyboardPage.Text = L.T("Keyboard", "Klavye");
-            mousePage.Text = L.T("Auto Clicker", "Oto Tıklayıcı");
-            comboPage.Text = L.T("Combo", "Combo");
-            tabs.UpdateTexts();
+            tabs.SetLabels(L.T("Keyboard", "Klavye"), L.T("Auto Clicker", "Oto Tıklayıcı"), L.T("Combo", "Combo"));
+            subTabs.SetLabels(L.T("Keys", "Tuşlar"), L.T("Text", "Metin"));
+            langTabs.SetLabels("TR", "EN");
 
-            languageTr.Selected = languageTurkish;
-            languageEn.Selected = !languageTurkish;
-
-            keysMode.Text = L.T("Keys", "Tuşlar");
-            textMode.Text = L.T("Text", "Metin");
             perKeyToggle.Text = L.T("I wanna use different type of times on each key's", "Her tuş için farklı süre kullanmak istiyorum");
-            sharedIntervalLabel.Text = L.T("Shared interval", "Ortak aralık");
             chainToggle.Text = L.T("write my word after the other one is complete", "kelimemi diğeri tamamlandıktan sonra yaz");
-            textRepeatButton.Text = L.T("Repeat", "Tekrarla");
-            comboOrderButton.Text = L.T("In order", "Sırayla");
-            comboParallelButton.Text = L.T("At the same time", "Aynı anda");
-            comboRepeatButton.Text = L.T("Repeat", "Tekrarla");
-            addKeyButton.Text = L.T("+ Add key", "+ Tuş ekle");
-            addWordButton.Text = L.T("+ Add word", "+ Kelime ekle");
-            addStepButton.Text = L.T("+ Add step", "+ Adım ekle");
-            mouseButtonLabel.Text = L.T("Mouse button", "Fare tuşu");
-            mouseIntervalLabel.Text = L.T("Click interval", "Tıklama aralığı");
-            toggleLabel.Text = L.T("TOGGLE SHORTCUT", "KISAYOL TUŞU");
+            textRepeat.Text = L.T("Repeat", "Tekrarla");
+            addKey.Text = L.T("+ Add key", "+ Tuş ekle");
+            addWord.Text = L.T("+ Add word", "+ Kelime ekle");
+            addStep.Text = L.T("+ Add step", "+ Adım ekle");
+
+            sharedLabel.Text = L.T("Shared interval", "Ortak aralık").ToUpperInvariant();
+            mouseButtonLabel.Text = L.T("Mouse button", "Fare tuşu").ToUpperInvariant();
+            mouseIntervalLabel.Text = L.T("Click interval", "Tıklama aralığı").ToUpperInvariant();
+            comboCaption.Text = L.T("Every step runs on its own timer", "Her adım kendi süresiyle çalışır").ToUpperInvariant();
+            mouseHint.Text = L.T("Keep the pointer outside LIFIUM while it runs.", "Çalışırken imleci LIFIUM'un dışında tut.");
+            footerCaption.Text = L.T("Toggle shortcut", "Kısayol tuşu").ToUpperInvariant();
+
+            langTabs.SelectedIndex = languageTurkish ? 0 : 1;
         }
 
         private void RefreshView()
@@ -560,40 +807,53 @@ namespace Lifium
             syncing = true;
             try
             {
-                keysMode.Selected = keyboardMode == 0;
-                textMode.Selected = keyboardMode == 1;
-                keysHost.Visible = keyboardMode == 0;
-                textHost.Visible = keyboardMode == 1;
+                subTabs.SelectedIndex = keyboardMode;
+                langTabs.SelectedIndex = languageTurkish ? 0 : 1;
+
                 perKeyToggle.Selected = perKeyTiming;
-                sharedIntervalLabel.Visible = !perKeyTiming;
-                sharedInterval.Visible = !perKeyTiming;
-                sharedIntervalMs.Visible = !perKeyTiming;
                 chainToggle.Selected = chainWords && words.Count > 1;
                 chainToggle.Enabled = !busy && words.Count > 1;
-                textRepeatButton.Selected = textRepeatOn;
-                comboOrderButton.Selected = comboMode == 0;
-                comboParallelButton.Selected = comboMode == 1;
-                comboRepeatButton.Selected = comboRepeatOn;
-                comboRepeatButton.Enabled = !busy && comboMode == 0;
+                textRepeat.Selected = textRepeatOn;
+
                 int index = mouse == null ? 0 : mouse.Kind == BindingKind.LeftMouse ? 1 : 2;
                 mouseButton.Text = index == 0 ? L.T("Choose a mouse button...", "Bir fare tuşu seç...")
                     : index == 1 ? L.T("Left click", "Sol tık") : L.T("Right click", "Sağ tık");
                 mouseButton.Selected = index != 0;
                 mouseButton.Enabled = !busy;
 
-                keysMode.Enabled = !busy;
-                textMode.Enabled = !busy;
                 perKeyToggle.Enabled = !busy;
                 sharedInterval.Enabled = !busy;
                 toggleKeyButton.Enabled = !busy;
                 mouseInterval.Enabled = !busy;
-                addKeyButton.Enabled = !busy && keys.Count < MaxSlots;
-                addWordButton.Enabled = !busy && words.Count < MaxSlots;
-                addStepButton.Enabled = !busy && steps.Count < MaxSlots;
-                languageTr.Enabled = !busy;
-                languageEn.Enabled = !busy;
-                comboOrderButton.Enabled = !busy;
-                comboParallelButton.Enabled = !busy;
+                addKey.Enabled = !busy && keys.Count < MaxSlots;
+                addWord.Enabled = !busy && words.Count < MaxSlots;
+                addStep.Enabled = !busy && steps.Count < MaxSlots;
+                langTabs.Enabled = !busy;
+                textRepeat.Enabled = !busy;
+
+                bool keysPage = tabs.SelectedIndex == 0 && keyboardMode == 0;
+                bool textPage = tabs.SelectedIndex == 0 && keyboardMode == 1;
+                bool mousePage = tabs.SelectedIndex == 1;
+                bool comboPage = tabs.SelectedIndex == 2;
+
+                subTabs.Visible = tabs.SelectedIndex == 0;
+                keysList.Visible = keysPage;
+                perKeyToggle.Visible = keysPage;
+                sharedLabel.Visible = keysPage && !perKeyTiming;
+                sharedInterval.Visible = keysPage && !perKeyTiming;
+
+                textList.Visible = textPage;
+                chainToggle.Visible = textPage;
+                textRepeat.Visible = textPage;
+
+                mouseButtonLabel.Visible = mousePage;
+                mouseButton.Visible = mousePage;
+                mouseIntervalLabel.Visible = mousePage;
+                mouseInterval.Visible = mousePage;
+                mouseHint.Visible = mousePage;
+
+                comboCaption.Visible = comboPage;
+                stepsList.Visible = comboPage;
             }
             finally { syncing = false; }
 
@@ -606,12 +866,13 @@ namespace Lifium
 
             bool stopping = !running && runner.IsRunning;
             startButton.Text = stopping ? L.T("Stopping...", "Durduruluyor...") : busy ? L.T("Stop", "Durdur") : L.T("Start", "Başlat");
+            startButton.Pulse = busy;
             status.Text = capture != 0 ? L.T("Press a key. Escape cancels.", "Bir tuşa bas. Escape iptal eder.")
                 : stopping ? L.T("Stopping the run...", "Çalışma durduruluyor...")
                 : pending ? string.Format(L.T("Starting in {0} seconds...", "{0} saniye içinde başlıyor..."), L.Number(seconds))
                 : running ? (phaseText == null ? L.T("Running", "Çalışıyor") : L.T("Running · ", "Çalışıyor · ") + phaseText)
                 : L.T("Ready", "Hazır");
-            status.ForeColor = running ? Color.White : Muted;
+            status.Active = running;
         }
 
         private void RefreshKeyRow(KeyRow row)
@@ -623,7 +884,6 @@ namespace Lifium
             row.KeyButton.Selected = capture == slot;
             row.KeyButton.Enabled = !Busy;
             row.Ms.Visible = perKeyTiming;
-            row.MsLabel.Visible = perKeyTiming;
             row.Ms.Enabled = !Busy;
             row.Remove.Enabled = !Busy;
         }
@@ -664,6 +924,8 @@ namespace Lifium
 
         private bool Busy { get { return running || pending || runner.IsRunning; } }
 
+        // ── Run preparation ────────────────────────────────────────────────
+
         private void Toggle(bool fromButton)
         {
             if (contextNoticeVisible)
@@ -684,7 +946,7 @@ namespace Lifium
         {
             if (AltOrWindowsHeld()) { Notice(L.T("Release Alt and Windows keys before starting.", "Başlatmadan önce Alt ve Windows tuşlarını bırak.")); return false; }
             if (runner.IsRunning) { Notice(L.T("Stopping the previous run...", "Önceki çalışma durduruluyor...")); return false; }
-            if (tabs.SelectedTab == keyboardPage)
+            if (tabs.SelectedIndex == 0)
             {
                 if (keyboardMode == 0)
                 {
@@ -717,7 +979,7 @@ namespace Lifium
                     actions = list; concurrent = false; repeat = textRepeatOn;
                 }
             }
-            else if (tabs.SelectedTab == mousePage)
+            else if (tabs.SelectedIndex == 1)
             {
                 if (mouse == null) { Notice(L.T("Choose a mouse button first.", "Önce bir fare tuşu seç.")); return false; }
                 actions = new List<MacroAction> { new PressAction(mouse, Interval(mouseInterval.Value)) };
@@ -744,9 +1006,12 @@ namespace Lifium
                     }
                 }
                 if (list.Count == 0) { Notice(L.T("Add at least one step.", "En az bir adım ekle.")); return false; }
+                // Every step keeps its own timer and repeats independently, so
+                // 10 ms A and 20 ms B produce ten A presses and five B presses
+                // per 100 ms instead of a fixed A, B, A, B sequence.
                 actions = list;
-                concurrent = comboMode == 1;
-                repeat = comboMode == 1 ? true : comboRepeatOn;
+                concurrent = true;
+                repeat = true;
             }
             activeMouse = false;
             foreach (MacroAction action in actions)
@@ -850,7 +1115,7 @@ namespace Lifium
             MessageBox.Show(ex.Message, "Lifium", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        private void Notice(string text) { status.Text = text; status.ForeColor = Color.FromArgb(190, 190, 190); }
+        private void Notice(string text) { status.Text = text; status.Active = false; }
 
         private void BeginCapture(int slot) { if (Busy) return; Stop(); capture = slot; RefreshView(); }
 
@@ -870,17 +1135,9 @@ namespace Lifium
                 if (key.Vk == 0x12 || key.Vk == 0x5b || key.Vk == 0x5c) return L.T("Alt and Windows keys stop the app.", "Alt ve Windows tuşları uygulamayı durdurur.");
             }
             if (key.Same(toggleKey)) return L.T("That key is the toggle shortcut.", "Bu tuş kısayol tuşu.");
-            if (slot >= 1000 && slot < 2000)
-            {
-                for (int i = 0; i < keys.Count; i++)
-                    if (i != slot - 1000 && key.Same(keys[i].Key)) return L.T("That key is already used by another key.", "Bu tuş başka bir tuşta kullanılıyor.");
-            }
-            else if (slot >= 2000)
-            {
-                for (int i = 0; i < steps.Count; i++)
-                    if (i != slot - 2000 && steps[i].Kind == 0 && key.Same(steps[i].Key)) return L.T("That key is already used by another step.", "Bu tuş başka bir adımda kullanılıyor.");
-            }
-            else
+            // Slots may reuse the same key: every slot runs on its own timer, so
+            // duplicates with different intervals are a valid setup.
+            if (slot < 1000)
             {
                 for (int i = 0; i < keys.Count; i++)
                     if (key.Same(keys[i].Key)) return L.T("That key is used by a keyboard slot.", "Bu tuş bir klavye alanında kullanılıyor.");
@@ -899,8 +1156,15 @@ namespace Lifium
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            int dark = 1;
-            try { if (DwmSetWindowAttribute(Handle, 20, ref dark, 4) != 0) DwmSetWindowAttribute(Handle, 19, ref dark, 4); } catch { }
+            ApplyCorners();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (!IsHandleCreated || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+            ApplyCorners();
+            BuildBackdrop();
         }
 
         protected override void OnShown(EventArgs e)
@@ -964,58 +1228,7 @@ namespace Lifium
             return Native.CallNextHookEx(hook, code, message, data);
         }
 
-        private static Label LabelAt(Control parent, string text, int x, int y, int w, int h)
-        {
-            var label = new Label { Text = text, BackColor = Color.Transparent, ForeColor = Muted };
-            label.SetBounds(x, y, w, h);
-            parent.Controls.Add(label);
-            return label;
-        }
-
-        private static void SetupButton(Control parent, Button button, int x, int y, int w, int h)
-        {
-            button.SetBounds(x, y, w, h);
-            button.BackColor = Color.FromArgb(28, 28, 32);
-            button.ForeColor = Color.FromArgb(235, 235, 238);
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderColor = Color.FromArgb(53, 53, 59);
-            button.Cursor = Cursors.Hand;
-            parent.Controls.Add(button);
-        }
-
-        private static Label SetupInterval(Control parent, MillisecondBox control, int x, int y, int width)
-        {
-            control.SetBounds(x, y, width, 36);
-            control.Font = new Font("Segoe UI", 11);
-            control.AccessibleName = "Interval in milliseconds";
-            control.MaxLength = 10;
-            parent.Controls.Add(control);
-            return LabelAt(parent, "ms", x + width + 8, y + 6, 34, 24);
-        }
-
-        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
-        private static extern int SetWindowTheme(IntPtr window, string appName, string idList);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, string lParam);
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-
-        private static void SetCue(TextBox box, string text)
-        {
-            try { SendMessage(box.Handle, 0x1501, (IntPtr)1, text); } catch { }
-        }
-
-        private void ApplyTheme(Control parent)
-        {
-            foreach (Control control in parent.Controls)
-            {
-                if (control is DarkButton) { control.ForeColor = Color.FromArgb(235, 235, 238); }
-                else if (control is TextBox || control is ComboBox) { control.BackColor = Color.FromArgb(31, 31, 35); control.ForeColor = Color.FromArgb(226, 226, 232); }
-                else if (control is Label) { control.BackColor = Color.Transparent; control.ForeColor = Color.FromArgb(169, 169, 180); }
-                else if (!(control is PageHost)) { control.BackColor = Color.FromArgb(24, 24, 27); control.ForeColor = Color.FromArgb(226, 226, 232); }
-                ApplyTheme(control);
-            }
-        }
+        // ── Persistence ────────────────────────────────────────────────────
 
         private static decimal ParseNumber(string value, decimal fallback)
         {
@@ -1079,8 +1292,6 @@ namespace Lifium
                 lines.Add("chain=" + (chainWords ? "1" : "0"));
                 lines.Add("textrepeat=" + (textRepeatOn ? "1" : "0"));
                 foreach (WordSlot slot in words) lines.Add("word=" + (slot.Text ?? "") + "|" + slot.Delay.ToString(CultureInfo.InvariantCulture));
-                lines.Add("combomode=" + comboMode.ToString(CultureInfo.InvariantCulture));
-                lines.Add("combrepeat=" + (comboRepeatOn ? "1" : "0"));
                 foreach (StepSlot slot in steps) lines.Add("step=" + EncodeStep(slot));
                 File.WriteAllLines(configPath, lines.ToArray());
             }
@@ -1096,8 +1307,8 @@ namespace Lifium
             mouseInterval.Value = 100;
             toggleKey = KeySpec.FromVk(0x50);
             mouse = null;
-            perKeyTiming = true; chainWords = true; textRepeatOn = false; comboRepeatOn = true;
-            keyboardMode = 0; comboMode = 0; languageTurkish = false;
+            perKeyTiming = true; chainWords = true; textRepeatOn = false;
+            keyboardMode = 0; languageTurkish = false;
             L.Turkish = false;
         }
 
@@ -1114,8 +1325,8 @@ namespace Lifium
                 var keySlots = new List<KeySlot>();
                 var wordSlots = new List<WordSlot>();
                 var stepSlots = new List<StepSlot>();
-                bool turkish = false, perKey = true, chain = true, textRepeatValue = false, comboRepeatValue = true;
-                int keyboard = 0, combo = 0;
+                bool turkish = false, perKey = true, chain = true, textRepeatValue = false;
+                int keyboard = 0;
                 KeySpec toggle = toggleKey;
                 string mouseValue = "none";
                 decimal mouseMs = 100, sharedMs = 100;
@@ -1137,8 +1348,6 @@ namespace Lifium
                         case "mouseinterval": mouseMs = ParseNumber(value, 100); break;
                         case "chain": chain = value == "1"; break;
                         case "textrepeat": textRepeatValue = value == "1"; break;
-                        case "combomode": combo = value == "1" ? 1 : 0; break;
-                        case "combrepeat": comboRepeatValue = value == "1"; break;
                         case "key":
                         {
                             int bar = value.LastIndexOf('|');
@@ -1169,9 +1378,7 @@ namespace Lifium
                 perKeyTiming = perKey;
                 chainWords = chain;
                 textRepeatOn = textRepeatValue;
-                comboRepeatOn = comboRepeatValue;
                 keyboardMode = keyboard;
-                comboMode = combo;
                 sharedInterval.Value = sharedMs;
                 mouseInterval.Value = mouseMs;
                 mouse = mouseValue == "left" ? new Binding(BindingKind.LeftMouse) : mouseValue == "right" ? new Binding(BindingKind.RightMouse) : null;
@@ -1214,8 +1421,16 @@ namespace Lifium
             countdown.Dispose(); guard.Dispose();
             if (runner != null) runner.Dispose();
             contextPause.Dispose();
+            if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
             if (applicationIcon != null) applicationIcon.Dispose();
             base.OnFormClosing(e);
         }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     }
 }

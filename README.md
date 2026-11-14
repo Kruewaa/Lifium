@@ -2,17 +2,19 @@
 
 A minimal Windows automation utility with a monochrome dark interface: a keyboard macro, a mouse auto clicker and a modular combo runner. English by default, with a Turkish translation.
 
+The window is frameless and monochrome: deep black, soft white light orbs behind translucent glass panels, thin gradient edge highlights and one high-contrast Start button. No accent colours, no emoji, no stock icons.
+
 [Download the Windows app](https://github.com/Kruewaa/Gakuranawakening/raw/refs/heads/main/downloads/Lifium.exe)
 
 ## Use
 
 Open `Lifium.exe`. The executable keeps its original filename so existing installations can be updated in place. Requires Windows 10/11 and .NET Framework 4.8; no installation or third-party packages.
 
-The interface has three tabs: **Keyboard**, **Auto Clicker** and **Combo**. The **TR / EN** buttons at the top-left switch the whole interface between Turkish and English; English is the default.
+The interface has three tabs: **Keyboard**, **Auto Clicker** and **Combo**. The **TR / EN** switch in the top-right corner of the header changes the whole interface between Turkish and English; English is the default.
 
 ### Keyboard
 
-**Keys** starts with a single key slot. Press **+ Add key** to add another, up to 20. Every row has its own interval in milliseconds.
+**Keys** starts with a single key slot. Press **+ Add key** to add another, up to 20. Every row has its own interval in milliseconds, and the same key may appear more than once with different intervals.
 
 - **I wanna use different type of times on each key's** (on by default) makes every key repeat on its own timer, all at the same time. For example, with A at 1 ms and B at 2 ms the output is `ABABAB…`, about 200 A presses and 100 B presses in 200 ms.
 - Turning the toggle off hides the per-row boxes and shows one **Shared interval** that every key uses together.
@@ -28,11 +30,9 @@ Choose left or right click and type an interval in milliseconds.
 
 ### Combo
 
-A combo is a list of steps, each one a **Key**, a **Click** or a **Text** action. **+ Add step** appends a step, and the ▲ / ▼ buttons reorder them.
+A combo is a list of steps, each one a **Key**, a **Click** or a **Text** action. **+ Add step** appends a step, and the ▲ / ▼ buttons reorder them. The same key, click or word can be added more than once, which is how you build overlapping patterns.
 
-- **In order** runs the steps one after another.
-- **At the same time** runs every step together.
-- **Repeat** loops the whole combo.
+Every step keeps its own interval and repeats independently while the combo runs, so nothing waits for the step before it. With A at 10 ms and B at 20 ms the result is ten A presses and five B presses every 100 ms, e.g. `5B10A`. The steps scroll in a thin glass list; the × removes a step.
 
 There is one shared configurable toggle shortcut, initially **P**. Click its button to change it; Escape cancels assignment. No keyboard action or mouse button is preselected. Use the same shortcut or Stop to end a run. Starting with the on-screen button includes a three-second countdown. Changing tabs, clicking Back or closing the app stops automation. Mouse actions stop when the pointer enters the app.
 
@@ -41,6 +41,12 @@ All modes stop on Alt or Windows, switching the foreground window, moving the po
 After an Alt/Windows or foreground-window interruption, the app shows a blurred in-window notice: "U changed ur app press again your shortcut button to continue", with a smaller "click to dismiss" underneath. Clicking the notice or pressing Escape dismisses it without starting any automation. The shared toggle shortcut can resume after modifiers are released and the previous run has released its inputs. The notice never opens a topmost window or brings the app over another program.
 
 Intervals accept positive whole milliseconds. Actual timing depends on Windows and the target application; a 1 ms target does not guarantee 1000 actions per second. Standard Windows SendInput is used. Some games block simulated input; if the target runs as administrator, the app may need the same permission level.
+
+## Look
+
+Every colour, glass alpha, radius, spacing value, motion duration and font lives in `src/Theme.cs`. The backdrop (light orbs plus fine grain) is painted once in `BuildBackdrop` in `src/MainForm.cs`.
+
+If the glass reads too flat on your monitor, raise `GlassFill` (11) and `BorderHigh` (92); if it reads washed out, lower them. The four `Orb(...)` alpha values (28, 16, 15, 10) control how much light sits behind the panels, and `BuildNoise` controls the grain density. The window is frameless with an 18 px rounded region; `ApplyCorners` in `src/MainForm.cs` sets it.
 
 ## Build
 

@@ -8,7 +8,7 @@ namespace Lifium
     {
         private decimal lastValue = 100;
         internal event EventHandler ValueChanged;
-        internal MillisecondBox() { BorderStyle = BorderStyle.FixedSingle; }
+        internal MillisecondBox() { BorderStyle = BorderStyle.None; }
         internal bool IsValid { get { int parsed; return int.TryParse(Text, NumberStyles.None, CultureInfo.InvariantCulture, out parsed) && parsed > 0; } }
         internal decimal Value {
             get { return IsValid ? decimal.Parse(Text, CultureInfo.InvariantCulture) : lastValue; }
