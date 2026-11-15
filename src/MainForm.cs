@@ -24,19 +24,21 @@ namespace Lifium
         private sealed class KeyRow
         {
             internal KeySlot Slot; internal int Position; internal GlassRow Host;
-            internal Label Index; internal DarkButton KeyButton; internal MsPill Ms; internal DarkButton Remove;
+            internal Label Index; internal DarkButton KeyButton; internal MsPill Ms;
+            internal DarkButton Copy, Remove;
         }
         private sealed class WordRow
         {
             internal WordSlot Slot; internal int Position; internal GlassRow Host;
-            internal Label Index; internal GlassField Input; internal MsPill Ms; internal DarkButton Remove;
+            internal Label Index; internal GlassField Input; internal MsPill Ms;
+            internal DarkButton Copy, Remove;
         }
         private sealed class StepRow
         {
             internal StepSlot Slot; internal int Position; internal GlassRow Host;
             internal Label Index; internal DarkButton KindButton, KeyButton, ClickButton;
             internal GlassField Input; internal MsPill Ms;
-            internal DarkButton Up, Down, Remove;
+            internal DarkButton Up, Down, Copy, Remove;
         }
 
         private readonly List<KeySlot> keys = new List<KeySlot>();
@@ -474,10 +476,23 @@ namespace Lifium
             return button;
         }
 
-        private static void WireRow(GlassRow row, DarkButton remove)
+        private static DarkButton RowCopy(GlassRow row, int x, int y, int size, string name)
+        {
+            var button = new DarkButton { Kind = ButtonKind.Ghost, Glyph = Glyph.Copy, Compact = true, Dim = 0.3f };
+            button.AccessibleName = name;
+            button.SetBounds(x, y, size, size);
+            row.Controls.Add(button);
+            return button;
+        }
+
+        private static void WireRow(GlassRow row, DarkButton remove, DarkButton copy)
         {
             row.Watch(row);
-            row.HoverChanged += delegate { remove.Dim = row.Hovered ? 1f : 0.35f; };
+            row.HoverChanged += delegate
+            {
+                remove.Dim = row.Hovered ? 1f : 0.35f;
+                if (copy != null) copy.Dim = row.Hovered ? 0.85f : 0.3f;
+            };
         }
 
         private void BuildKeyRows()
@@ -486,7 +501,8 @@ namespace Lifium
             int height = Theme.RowHeight;
             int step = height + Theme.RowGap;
             int removeX = width - Theme.S(40);
-            int msX = removeX - Theme.S(8) - Theme.S(96);
+            int copyX = removeX - Theme.S(30);
+            int msX = copyX - Theme.S(8) - Theme.S(96);
             int fieldWidth = msX - Theme.S(8) - Theme.S(44);
 
             for (int i = 0; i < keys.Count; i++)
@@ -512,6 +528,9 @@ namespace Lifium
                 item.Ms.ValueChanged += delegate { slot.Interval = item.Ms.Value; Save(); };
                 row.Controls.Add(item.Ms);
 
+                item.Copy = RowCopy(row, copyX, Theme.S(10), Theme.S(28), "Duplicate key");
+                item.Copy.Click += delegate { DuplicateKey(slot); };
+
                 item.Remove = RowRemove(row, removeX, Theme.S(8), Theme.S(32), "Remove key");
                 item.Remove.Click += delegate
                 {
@@ -521,7 +540,7 @@ namespace Lifium
                     if (keys.Count == 0) keys.Add(new KeySlot { Interval = sharedInterval.Value });
                     Save(); Post(delegate { RebuildAndRefresh(keysList, -1); });
                 };
-                WireRow(row, item.Remove);
+                WireRow(row, item.Remove, item.Copy);
             }
 
             addKey.SetBounds(0, keys.Count * step, width, Theme.S(44));
@@ -535,7 +554,8 @@ namespace Lifium
             int height = Theme.RowHeight;
             int step = height + Theme.RowGap;
             int removeX = width - Theme.S(40);
-            int msX = removeX - Theme.S(8) - Theme.S(96);
+            int copyX = removeX - Theme.S(30);
+            int msX = copyX - Theme.S(8) - Theme.S(96);
             int fieldWidth = msX - Theme.S(8) - Theme.S(44);
 
             for (int i = 0; i < words.Count; i++)
@@ -563,6 +583,9 @@ namespace Lifium
                 item.Ms.ValueChanged += delegate { slot.Delay = item.Ms.Value; Save(); };
                 row.Controls.Add(item.Ms);
 
+                item.Copy = RowCopy(row, copyX, Theme.S(10), Theme.S(28), "Duplicate word");
+                item.Copy.Click += delegate { DuplicateWord(slot); };
+
                 item.Remove = RowRemove(row, removeX, Theme.S(8), Theme.S(32), "Remove word");
                 item.Remove.Click += delegate
                 {
@@ -572,7 +595,7 @@ namespace Lifium
                     if (words.Count == 0) words.Add(new WordSlot { Text = "", Delay = 100 });
                     Save(); Post(delegate { RebuildAndRefresh(textList, -1); });
                 };
-                WireRow(row, item.Remove);
+                WireRow(row, item.Remove, item.Copy);
             }
 
             addWord.SetBounds(0, words.Count * step, width, Theme.S(44));
@@ -586,7 +609,8 @@ namespace Lifium
             int height = Theme.RowHeight;
             int step = height + Theme.RowGap;
             int removeX = width - Theme.S(40);
-            int arrowX = removeX - Theme.S(8) - Theme.S(26);
+            int copyX = removeX - Theme.S(30);
+            int arrowX = copyX - Theme.S(8) - Theme.S(26);
             int msX = arrowX - Theme.S(8) - Theme.S(92);
             int fieldWidth = msX - Theme.S(8) - Theme.S(112);
 
@@ -654,6 +678,9 @@ namespace Lifium
                 item.Down.Click += delegate { MoveStep(position, 1); };
                 row.Controls.Add(item.Down);
 
+                item.Copy = RowCopy(row, copyX, Theme.S(10), Theme.S(28), "Duplicate step");
+                item.Copy.Click += delegate { DuplicateStep(slot); };
+
                 item.Remove = RowRemove(row, removeX, Theme.S(8), Theme.S(32), "Remove step");
                 item.Remove.Click += delegate
                 {
@@ -664,7 +691,7 @@ namespace Lifium
                     Save(); Post(delegate { RebuildAndRefresh(stepsList, -1); });
                 };
 
-                WireRow(row, item.Remove);
+                WireRow(row, item.Remove, item.Copy);
                 RefreshStepRow(item);
             }
 
@@ -694,17 +721,35 @@ namespace Lifium
             stepsList.Sync();
         }
 
+        private Control RowHost(GlassList list, int index)
+        {
+            if (index < 0) return null;
+            if (list == keysList) return index < keyRows.Count ? keyRows[index].Host : null;
+            if (list == textList) return index < wordRows.Count ? wordRows[index].Host : null;
+            if (list == stepsList) return index < stepRows.Count ? stepRows[index].Host : null;
+            return null;
+        }
+
         private void RebuildAndRefresh(GlassList list, int animateIndex)
         {
             RebuildRows();
             RefreshView();
-            if (animateIndex < 0) return;
+            Control target = RowHost(list, animateIndex);
+            if (target == null) return;
             list.ScrollToEnd();
-            Control target = null;
-            if (list == keysList && animateIndex < keyRows.Count) target = keyRows[animateIndex].Host;
-            else if (list == textList && animateIndex < wordRows.Count) target = wordRows[animateIndex].Host;
-            else if (list == stepsList && animateIndex < stepRows.Count) target = stepRows[animateIndex].Host;
-            if (target != null) list.AnimateIn(target, target.Top);
+            list.AnimateIn(target, target.Top);
+        }
+
+        // Used when a row is duplicated in place: reveal it without jumping to
+        // the end of the list.
+        private void RebuildAndReveal(GlassList list, int index)
+        {
+            RebuildRows();
+            RefreshView();
+            Control target = RowHost(list, index);
+            if (target == null) return;
+            list.ScrollIntoView(target);
+            list.AnimateIn(target, target.Top);
         }
 
         private void AddKey()
@@ -732,6 +777,42 @@ namespace Lifium
             steps.Add(new StepSlot { Kind = 0, Interval = 100 });
             int index = steps.Count - 1;
             Save(); Post(delegate { RebuildAndRefresh(stepsList, index); });
+        }
+
+        // Duplicating a row reuses exactly the same key, word or step, so the
+        // same action can run several times with different intervals.
+        private void DuplicateKey(KeySlot slot)
+        {
+            if (Busy || keys.Count >= MaxSlots) return;
+            int index = keys.IndexOf(slot);
+            if (index < 0) return;
+            keys.Insert(index + 1, new KeySlot { Key = slot.Key, Interval = slot.Interval });
+            Save(); Post(delegate { RebuildAndReveal(keysList, index + 1); });
+        }
+
+        private void DuplicateWord(WordSlot slot)
+        {
+            if (Busy || words.Count >= MaxSlots) return;
+            int index = words.IndexOf(slot);
+            if (index < 0) return;
+            words.Insert(index + 1, new WordSlot { Text = slot.Text, Delay = slot.Delay });
+            Save(); Post(delegate { RebuildAndReveal(textList, index + 1); });
+        }
+
+        private void DuplicateStep(StepSlot slot)
+        {
+            if (Busy || steps.Count >= MaxSlots) return;
+            int index = steps.IndexOf(slot);
+            if (index < 0) return;
+            steps.Insert(index + 1, new StepSlot
+            {
+                Kind = slot.Kind,
+                Key = slot.Key,
+                Right = slot.Right,
+                Text = slot.Text,
+                Interval = slot.Interval
+            });
+            Save(); Post(delegate { RebuildAndReveal(stepsList, index + 1); });
         }
 
         private void MoveStep(int index, int delta)
@@ -885,6 +966,7 @@ namespace Lifium
             row.KeyButton.Enabled = !Busy;
             row.Ms.Visible = perKeyTiming;
             row.Ms.Enabled = !Busy;
+            row.Copy.Enabled = !Busy && keys.Count < MaxSlots;
             row.Remove.Enabled = !Busy;
         }
 
@@ -893,6 +975,7 @@ namespace Lifium
             row.Index.Text = (row.Position + 1).ToString("00", CultureInfo.InvariantCulture);
             row.Input.Enabled = !Busy;
             row.Ms.Enabled = !Busy;
+            row.Copy.Enabled = !Busy && words.Count < MaxSlots;
             row.Remove.Enabled = !Busy;
         }
 
@@ -917,6 +1000,7 @@ namespace Lifium
             row.ClickButton.Enabled = !Busy;
             row.Input.Enabled = !Busy;
             row.Ms.Enabled = !Busy;
+            row.Copy.Enabled = !Busy && steps.Count < MaxSlots;
             row.Remove.Enabled = !Busy;
             row.Up.Enabled = !Busy && row.Position > 0;
             row.Down.Enabled = !Busy && row.Position < steps.Count - 1;

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace Lifium
 {
     internal enum ButtonKind { Glass, Primary, Ghost, Dashed }
-    internal enum Glyph { None, Close, Minus, Up, Down }
+    internal enum Glyph { None, Close, Minus, Up, Down, Copy }
 
     // The only button style in the app. Glass by default, one white primary
     // (Start), ghost for row actions, dashed for "+ Add" rows.
@@ -206,6 +206,14 @@ namespace Lifium
                 {
                     g.DrawLine(pen, cx - s, cy - s * 0.45f, cx, cy + s * 0.55f);
                     g.DrawLine(pen, cx, cy + s * 0.55f, cx + s, cy - s * 0.45f);
+                }
+                else if (glyph == Glyph.Copy)
+                {
+                    float u = Theme.SF(3.6f);
+                    using (var back = Draw.Round(new RectangleF(cx - u - s * 0.25f, cy - u - s * 0.25f, u * 1.5f, u * 1.5f), Theme.SF(1.6f)))
+                        g.DrawPath(pen, back);
+                    using (var front = Draw.Round(new RectangleF(cx - u + s * 0.25f, cy - u + s * 0.25f, u * 1.5f, u * 1.5f), Theme.SF(1.6f)))
+                        g.DrawPath(pen, front);
                 }
             }
         }
@@ -931,6 +939,13 @@ namespace Lifium
         }
 
         internal void ScrollToEnd() { SetOffset(int.MaxValue); }
+
+        internal void ScrollIntoView(Control row)
+        {
+            if (row == null) return;
+            if (row.Top - pad < offset) SetOffset(row.Top - pad);
+            else if (row.Bottom + pad > offset + Height) SetOffset(row.Bottom + pad - Height);
+        }
 
         internal void AnimateIn(Control row, int targetTop)
         {
