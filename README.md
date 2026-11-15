@@ -32,7 +32,7 @@ Choose left or right click and type an interval in milliseconds.
 
 A combo is a list of steps, each one a **Key**, a **Click** or a **Text** action. **+ Add step** appends a step, and the ▲ / ▼ buttons reorder them. The same key, click or word can be added more than once, which is how you build overlapping patterns.
 
-Every step keeps its own interval and repeats independently while the combo runs, so nothing waits for the step before it. With A at 10 ms and B at 20 ms the result is ten A presses and five B presses every 100 ms, e.g. `5B10A`. The steps scroll in a thin glass list; the × removes a step.
+Every step keeps its own interval and repeats independently while the combo runs, so nothing waits for the step before it. With A at 10 ms and B at 20 ms the result is ten A presses and five B presses every 100 ms, e.g. `5B10A`. A Text step writes its whole word in one go and then waits its interval, so no millisecond gap appears between letters. The steps scroll in a thin glass list; the × removes a step.
 
 There is one shared configurable toggle shortcut, initially **P**. Click its button to change it; Escape cancels assignment. No keyboard action or mouse button is preselected. Use the same shortcut or Stop to end a run. Starting with the on-screen button includes a three-second countdown. Changing tabs, clicking Back or closing the app stops automation. Mouse actions stop when the pointer enters the app.
 

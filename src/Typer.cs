@@ -11,29 +11,39 @@ namespace Lifium
     // produce fall back to Unicode input.
     internal static class Typer
     {
-        private const int CharacterDelay = 6;
+        // One word is sent as a single input batch, so a word appears as a whole
+        // and the step's interval is the pause between words, not between keys.
+        private const int BatchCharacters = 64;
 
         internal static void Type(string text, CancellationToken token)
         {
             if (string.IsNullOrEmpty(text)) return;
+            var batch = new List<Native.Input>(BatchCharacters * 4);
+            int pending = 0;
             foreach (char character in text)
             {
                 if (token.IsCancellationRequested) return;
-                Send(character);
-                if (token.WaitHandle.WaitOne(CharacterDelay)) return;
+                Append(batch, character);
+                if (++pending < BatchCharacters) continue;
+                SendKeys(batch.ToArray());
+                batch.Clear();
+                pending = 0;
             }
+            if (batch.Count != 0) SendKeys(batch.ToArray());
         }
 
-        private static void Send(char character)
+        private static void Append(List<Native.Input> inputs, char character)
         {
             if (character == '\r' || character == '\n')
             {
-                SendKeys(new[] { new KeySpec(0x0d, 0x1c, false).Event(false), new KeySpec(0x0d, 0x1c, false).Event(true) });
+                inputs.Add(new KeySpec(0x0d, 0x1c, false).Event(false));
+                inputs.Add(new KeySpec(0x0d, 0x1c, false).Event(true));
                 return;
             }
             if (character == '\t')
             {
-                SendKeys(new[] { new KeySpec(0x09, 0x0f, false).Event(false), new KeySpec(0x09, 0x0f, false).Event(true) });
+                inputs.Add(new KeySpec(0x09, 0x0f, false).Event(false));
+                inputs.Add(new KeySpec(0x09, 0x0f, false).Event(true));
                 return;
             }
             short info = Native.VkKeyScanW(character);
@@ -47,18 +57,17 @@ namespace Lifium
                     try
                     {
                         var key = KeySpec.FromVk(vk);
-                        var inputs = new List<Native.Input>();
                         if (shift) inputs.Add(new KeySpec(0xa0, 0x2a, false).Event(false));
                         inputs.Add(key.Event(false));
                         inputs.Add(key.Event(true));
                         if (shift) inputs.Add(new KeySpec(0xa0, 0x2a, false).Event(true));
-                        SendKeys(inputs.ToArray());
                         return;
                     }
                     catch (ArgumentException) { }
                 }
             }
-            SendKeys(new[] { Native.Unicode(character, false), Native.Unicode(character, true) });
+            inputs.Add(Native.Unicode(character, false));
+            inputs.Add(Native.Unicode(character, true));
         }
 
         private static void SendKeys(Native.Input[] inputs)
