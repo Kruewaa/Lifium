@@ -4,7 +4,7 @@ A minimal Windows automation utility with a monochrome dark interface: a keyboar
 
 The window is frameless and monochrome: deep black, soft white light orbs behind translucent glass panels, thin gradient edge highlights and one high-contrast Start button. No accent colours, no emoji, no stock icons.
 
-[Download the Windows app](https://github.com/Kruewaa/Gakuranawakening/raw/refs/heads/main/downloads/Lifium.exe)
+[Download the Windows app](https://github.com/Kruewaa/Lifium/raw/refs/heads/main/downloads/Lifium.exe)
 
 ## Use
 
@@ -82,7 +82,7 @@ Official references: [SmartScreen reputation](https://learn.microsoft.com/window
 
 No telemetry, key logs, background requests or personal information in the source. Preferences are stored locally as plain text in `%LOCALAPPDATA%\Lifium\settings.txt`; the app makes no network requests at all. Local preferences and compiled output are ignored by Git.
 
-Settings written by older Gakuran builds are not read. The previous file is kept as `%LOCALAPPDATA%\Lifium\settings.backup.txt` and the current format is `Lifium.Settings.5`.
+Settings written by older Lifium builds are not read. The previous file is kept as `%LOCALAPPDATA%\Lifium\settings.backup.txt` and the current format is `Lifium.Settings.5`.
 
 ## License
 
